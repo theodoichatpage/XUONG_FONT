@@ -1,8 +1,9 @@
 """Cổng phát hành bằng công cụ chuẩn nghề, chạy trên đúng file sẽ giao.
   uv run --python 3.12 --with "fontbakery[googlefonts]" --with opentype-sanitizer --with uharfbuzz scripts/release-check.py <thư mục hoặc file .ttf>...
-OTS (bộ lọc font của Chrome/Firefox), HarfBuzz (chữ dựng sẵn và chữ gõ rời phải ra cùng glyph), FontBakery universal (cả family).
+OTS (bộ lọc font của Chrome/Firefox), HarfBuzz (chữ dựng sẵn và chữ gõ rời phải ra cùng glyph), FontBakery universal (cả family),
+độ đều nét và canh hàng (scripts/balance-stems.py).
 Thoát mã 1 khi còn lỗi. Lỗi được bỏ qua phải nằm trong ALLOW kèm lý do."""
-import collections, glob, json, os, subprocess, sys, tempfile, unicodedata as u
+import collections, glob, importlib, json, os, subprocess, sys, tempfile, unicodedata as u
 ALLOW = {
     'opentype/STAT/ital_axis': 'STAT chỉ cần cho font biến thiên; family tĩnh gom kiểu bằng tên ID 16/17.',
     'typoascender_exceeds_Agrave': 'Chỉ là khuyến nghị của trình duyệt.',
@@ -10,6 +11,8 @@ ALLOW = {
 os.environ['PYTHONUTF8'] = '1'
 sys.stdout.reconfigure(encoding='utf8')
 import ots, uharfbuzz as hb
+from fontTools.ttLib import TTFont
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 V, T = 'aăâeêioôơuưyAĂÂEÊIOÔƠUƯY', ['', '\u0300', '\u0301', '\u0309', '\u0303', '\u0323']
 CHARS = [c for c in dict.fromkeys(u.normalize('NFC', v + t) for v in V for t in T) if len(u.normalize('NFD', c)) > 1]
 def shape(font, text, features=None):
@@ -26,6 +29,11 @@ for path in files:
         if ready[0][0] == 0 or any(u.normalize('NFC', f) == c and shape(font, f) != ready for f in forms): wrong.append(c)
     ok = r.returncode == 0 and not wrong; bad += not ok
     print(('ĐẠT ' if ok else 'LỖI ') + os.path.basename(path), '· OTS', 'đạt' if r.returncode == 0 else (r.stderr or b'').decode(errors='replace')[:200], '· NFC/NFD', f'{len(CHARS) - len(wrong)}/{len(CHARS)}', ' '.join(wrong[:12]))
+# Độ đều nét và canh hàng: so với tiêu chuẩn tuyệt đối (H, n), không so với bản gốc, vì bản gốc cũng có thể lệch.
+stems = importlib.import_module('balance-stems')
+for path in files:
+    f = TTFont(path); u8, off = stems.uneven(f), stems.misaligned(f); ok = not u8 and not off; bad += not ok
+    print(('ĐẠT ' if ok else 'LỖI ') + os.path.basename(path), '· nét lệch chuẩn quá 8%:', len(u8), ' '.join(f'{c}{a}/{w}' for c, a, w in u8[:10]), '· lệch hàng:', ' '.join(f'{c}{t}/{l}' for c, t, l in off) or '0')
 out = os.path.join(tempfile.mkdtemp(), 'fb.json')
 run = subprocess.run([sys.executable, '-m', 'fontbakery', 'check-universal', '--skip-network', '-n', '-C', '-q', '-J', '3', '--json', out, *files], capture_output=True)
 if not os.path.exists(out): sys.exit('FontBakery không chạy được: ' + run.stderr.decode(errors='replace')[-400:])

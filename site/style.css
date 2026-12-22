@@ -390,6 +390,10 @@ dialog::backdrop{background:#221a17bd}
 #layout-text.needs-text { outline: 3px solid #b3261e; outline-offset: 2px; background: #fff4f2; }
 
 .ask-dialog{width:min(460px,92vw);padding:18px 20px}
+.even-proof{display:grid;grid-template-columns:auto 1fr 1fr;gap:6px 18px;align-items:center;margin:0 0 14px}
+.even-proof b{font-size:13px}
+.even-proof span{font-size:34px;line-height:1.35;overflow-wrap:anywhere;font-synthesis:none}
+@media (max-width:640px){.even-proof{gap:4px 8px}.even-proof span{font-size:20px}}
 .ask-dialog p{margin:0 0 14px;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere}
 
 #title-proof { display:flex; flex-direction:column; flex:1; min-height:0 }

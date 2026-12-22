@@ -29,6 +29,22 @@ await createFontFamily({...record,blob:new Blob([fixture({shapes:{D:'M80 0H400V7
 const thin=parse(new Uint8Array(await made[0].blob.arrayBuffer())),path=thin.charToGlyph('Đ').path.commands.filter(c=>Number.isFinite(c.x)),left=Math.min(...path.map(c=>c.x)),bar=path.filter(c=>c.x<left+12).map(c=>c.y);
 assert(Math.max(...bar)-Math.min(...bar)>=.5*45,'gạch Đ kiểu Light mảnh như sợi tóc: '+(Math.max(...bar)-Math.min(...bar)));
 }
+{
+// Cân nét cả family: D mảnh, Y treo cao phải về chuẩn H, n; chữ sửa tay và font gốc giữ nguyên; kiểu sinh ra cũng đều.
+const {stemReport,NEEDS}=moduleFor('stem-balance','site/stem-balance.js'),{balanceFontFile}=moduleFor('family-generator','site/font-family.js');
+const box=(x,y,w,h)=>`M${x} ${y}H${x+w}V${y+h}H${x}Z`,ring=(s,h,w=400)=>`M60 0H${60+w}V${h}H60Z M${60+s} 70V${h-70}H${60+w-s}V70Z`,two=(s,h,bar)=>box(60,0,s,h)+' '+box(300,0,s,h)+' '+box(60,bar,240+s,70);
+const caps={},off=[...'ABCDEFGKPQRSTU'];for(const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ')caps[c]=ring(off.includes(c)?70:100,700);for(const c of 'abcdefghijklmnopqrstuvwxyz')caps[c]=ring(92,500,340);
+caps.H=two(100,700,320);caps.n=two(92,500,430);caps.O=ring(100,700);caps.D=ring(66,700);caps.Y='M60 60H460V760H60Z M160 130V690H360V130Z';caps.I=box(60,0,100,700);caps.l=box(60,0,92,700);
+const rough=fixture({shapes:caps}),before=parse(rough),r=stemReport(before);assert(r.applies&&r.needs,'font lệch nét phải bị phát hiện: '+JSON.stringify([r.reason,r.off]));assert(r.misaligned.some(v=>v.char==='Y'),'Y treo cao phải bị báo');
+const blob=new Blob([rough]),meta={family:'F',style:'Regular',weight:400,italic:false},after=parse(new Uint8Array(await(await balanceFontFile(blob,meta)).arrayBuffer())),done=stemReport(after);
+assert(!done.needs&&!done.uneven.length&&!done.misaligned.length,'cân xong vẫn lệch: '+done.off.join(' '));
+const d=f=>f.charToGlyph('D').path.toPathData(1);assert.notEqual(d(after),d(before));
+const held=parse(new Uint8Array(await(await balanceFontFile(blob,{...meta,locked:['D']})).arrayBuffer()));assert.equal(held.charToGlyph('D').advanceWidth,before.charToGlyph('D').advanceWidth,'chữ sửa tay bị đổi');assert(stemReport(held).uneven.every(v=>'DĐ'.includes(v.char)),'chỉ chữ sửa tay được phép còn lệch');
+assert.equal(Buffer.compare(Buffer.from(await blob.arrayBuffer()),Buffer.from(rough)),0,'font gốc bị đổi');
+const styles=[];await createFontFamily({...record,blob},['Medium','Medium Italic'],'',r=>styles.push(r),{baseWeight:400,balance:true});assert.equal(styles.length,2);
+for(const v of styles){const now=stemReport(parse(new Uint8Array(await v.blob.arrayBuffer())));assert(now.applies&&!now.needs&&!now.misaligned.length,v.style+' sinh ra còn lệch: '+now.reason+' '+now.off?.join(' '));}
+assert(NEEDS>14,'Courier New (14 chữ chỉnh quang học) không được coi là lệch');
+}
 const imported=await importFontFile(record);assert(imported.glyphs.has('Đ'));assert(imported.glyphs.has('đ'));assert.equal(imported.styleMetrics.weight,400);
 const {validateFamilyAnalysis}=await import('../src/family-analysis.mjs');const base={style:'ExtraLight',confidence:.95,basis:'visual',evidence:'Nét mảnh, không có nhãn',profile:{},words:[{text:'i',box:[0,0,1000,1000]}]};assert(validateFamilyAnalysis(base).needsConfirmation);assert(!validateFamilyAnalysis({...base,basis:'label'}).needsConfirmation);assert.throws(()=>validateFamilyAnalysis({...base,style:'Invented'}));
 const {validateRepairDecisions}=await import('../src/repair-plan.mjs');assert.throws(()=>validateRepairDecisions({decisions:[{char:'A',action:'approve',reason:'ok'}]},[{char:'i'}]));

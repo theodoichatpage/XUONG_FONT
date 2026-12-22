@@ -107,3 +107,4 @@ Soát lần cuối: 25/11/2026. Mỗi dòng: quy tắc, nơi Xưởng thực hi�
 | Kiểu đậm: miệng e a c s phải còn hở; khép thì chữ đó nhẹ tay hơn | `mouthOpen` | Tự sửa |
 | Bản nháp tự sinh không đè kiểu đã sửa tay; Việt hóa lại bản đã sửa tay vẫn giữ khóa | `addFont`, `site/app.js` | Tự sửa |
 | Trước khi giao: Codex soát hình độc lập, từng góp ý phải đo lại rồi mới sửa hoặc bác | release-gate | Người làm |
+| Nét thẳng mọi chữ hoa bằng H, chữ thường bằng n; đỉnh chữ thẳng vạch; so với chuẩn tuyệt đối, không so với bản gốc | `site/stem-balance.js` (Tạo family trọn bộ tự cân cả family), `scripts/balance-stems.py`, `scripts/release-check.py` | Tự cân, cổng tải chặn; `check:family` |

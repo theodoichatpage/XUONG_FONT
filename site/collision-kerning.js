@@ -39,13 +39,17 @@ export function collisionKerning(glyphs, existing = []) {
   if (upper == null && lower == null) return [];
   const current = new Map(existing.map(([l, r, v]) => [l + r, v])), group = list => list.flatMap(accented).filter(c => byChar.has(c)), U = [...new Set(group(UP))], L = [...new Set(group(LOW))], D = DIGIT.filter(c => byChar.has(c)), pairs = [];
   let tested = 0, touching = 0;
+  // Đầu râu ơ ư phải tách khỏi chữ kế (ữn, ời gặp trong mọi câu): hở ít nhất 1/4 nét của chính font, kể cả khi font cho chân chữ chạm nhẹ.
+  const horned = c => c.normalize('NFD').includes('\u031b'), stemOf = c => { const rows = byChar.has(c) ? [...get(c)].sort((a, b) => a[0] - b[0]) : []; const row = rows[rows.length >> 1]?.[1]; return row ? row[1] - row[0] : 0; }, clear = Math.round(.25 * (stemOf('l') || stemOf('I')));
   const run = (first, second, reference) => {
     if (!Number.isFinite(reference)) return;
     // Font vốn cho chạm nhẹ thì giữ đúng mức đó; font thường thì cặp hở dưới 0 mới tính là dính.
     const least = Math.min(reference, 0) - 2;
     for (const a of first) for (const b of second) {
       const gap = gapOf(get(a), byChar.get(a).advance, get(b)) + (current.get(a + b) || 0); tested++;
-      if (gap < least - 4) { touching++; pairs.push([a, b, (current.get(a + b) || 0) + Math.round(least - gap + 2)]); }
+      if (gap < least - 4) touching++;
+      const need = horned(a) ? Math.max(least, clear) : least;
+      if (gap < need - (horned(a) ? 2 : 4)) pairs.push([a, b, (current.get(a + b) || 0) + Math.round(need - gap + 2)]);
     }
   };
   if (upper != null) run(U, U, upper); if (lower != null) { run(L, L, lower); run(U, L, Math.max(lower, upper ?? lower)); } run(D, D, Math.max(own('0') ?? 0, 0));
