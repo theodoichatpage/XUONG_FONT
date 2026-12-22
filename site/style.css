@@ -390,7 +390,7 @@ dialog::backdrop{background:#221a17bd}
 #layout-text.needs-text { outline: 3px solid #b3261e; outline-offset: 2px; background: #fff4f2; }
 
 .ask-dialog{width:min(460px,92vw);padding:18px 20px}
-.ask-dialog p{margin:0 0 14px;line-height:1.5}
+.ask-dialog p{margin:0 0 14px;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere}
 
 #title-proof { display:flex; flex-direction:column; flex:1; min-height:0 }
 .proof [aria-pressed=true] { background:#f2e9da; border-color:var(--red); color:var(--red) }

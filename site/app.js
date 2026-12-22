@@ -1,6 +1,7 @@
 import svgpath from 'svgpath';
 import { xuongFontFile } from './font-rename.js';
 import { ask } from './ask.js';
+import { collisionKerning, mergeKerning } from './collision-kerning.js';
 import { auditMarks, auditMessage } from './rule-audit.js';
 import {setupOutlineCleanup} from './outline-cleanup-ui.js';
 import { setupFontLab } from './font-lab.js';
@@ -1483,6 +1484,12 @@ function renderPreview() {
   $('missing').textContent = absent.size ? 'Chữ còn thiếu trong tiêu đề · ' + [...absent].join(' ') : '';
 }
 
+// Font Xưởng tự dựng: kerning theo hình cộng giãn các cặp chồng nét. Font nhà thiết kế khác: giữ nguyên kerning gốc.
+function exportKerning(list) {
+  const base = importedMetrics?.kerning ?? fontKerning(list);
+  if (importedMetrics && !importedMetrics.ownFont) return base;
+  return mergeKerning(base, collisionKerning(list, base));
+}
 function scheduleFont() {
   clearTimeout(debounce);
   const turn = ++revision;
@@ -1519,7 +1526,7 @@ function scheduleFont() {
       const balanced = importedMetrics ? active.map(glyph => !tracking || !(glyph.advance > 0) ? glyph
         : { ...glyph, d: svgpath(glyph.d).translate(tracking / 2, 0).round(1).toString(), advance: Math.max(1, glyph.advance + tracking) })
         : balanceGlyphSpacing(active, tracking);
-      const ttf = exportFont(name, balanced, 0, { italic: importedMetrics?.italic, angle: importedMetrics?.angle, familyName: importedMetrics?.familyName, styleName: importedMetrics?.styleName, weight: importedMetrics?.weight, ascent, descent, kerning: importedMetrics?.kerning ?? fontKerning(balanced), wordSpace: importedMetrics?.wordSpace });
+      const ttf = exportFont(name, balanced, 0, { italic: importedMetrics?.italic, angle: importedMetrics?.angle, familyName: importedMetrics?.familyName, styleName: importedMetrics?.styleName, weight: importedMetrics?.weight, fsType: importedMetrics?.fsType, legal: importedMetrics?.legal, ascent, descent, kerning: exportKerning(balanced), wordSpace: importedMetrics?.wordSpace });
       const face = new FontFace('xuong-preview-' + turn, ttf);
       await face.load();
       if (turn !== revision) return;
@@ -2001,7 +2008,8 @@ const fontCollection = setupFontCollection(() => currentFontExport, async (recor
   // Font do chính người dùng dựng từ ảnh trong Xưởng rồi lưu lại (không phải file font của nhà thiết kế khác):
   // fromImages đã từng đúng, hoặc bản lưu từ trình sửa mang tên riêng (không phải bản Việt hóa XFVN của font khác).
   const ownFont = editOnly && await isOwnRecord(record, original);
-  importedMetrics = { ...imported.metrics, sourceRecordId: editOnly ? record.id : undefined, ...(editOnly ? imported.styleMetrics : {}), ...(ownFont ? { ownFont: true } : {}),
+  // Việt hóa lần đầu cũng giữ độ đậm, kiểu nghiêng, tên kiểu và quyền nhúng của font gốc (lỗi cũ: Thin, Bold xuất ra thành Regular 400).
+  importedMetrics = { ...imported.metrics, sourceRecordId: editOnly ? record.id : undefined, ...imported.styleMetrics, ...(ownFont ? { ownFont: true } : {}),
     xuongComposed: editOnly && !original && !record.prefixOnly && (/^XFVN - /.test(record.name) || /Việt hóa/i.test(record.name)) };
   loadedSourceBlob = record.blob;
   $('name').value = (record.name + (editOnly ? '' : ' Việt hóa')).slice(0, 40);

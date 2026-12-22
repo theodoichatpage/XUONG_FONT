@@ -1,7 +1,9 @@
+import { missingParts, pinholes } from './style-evenness.js';
 import opentype from 'opentype.js';
 import { analyzeVietnameseCoverage } from './font-coverage.js';
 export { analyzeVietnameseCoverage, vietnameseCheckCharacters } from './font-coverage.js';
 import ClipperLib from 'clipper-lib';
+import { checkRelease } from './release-check.js';
 import { familyStyles } from './family-styles.js';
 const S = 32;
 export const qualityProofs = {
@@ -46,7 +48,7 @@ function distance(a,b){
   return d;
 }
 export async function assessFont(record,{minGap=16,hornTolerance=20}={}){
-  const font=opentype.parse(await record.blob.arrayBuffer()), upm=font.unitsPerEm;
+  const buffer=await record.blob.arrayBuffer(), font=opentype.parse(buffer), upm=font.unitsPerEm;
   const scale=1000/upm, findings=[], measured=[], cache=new Map();
   const add=(status,rule,chars,message,value)=>findings.push({status,rule,chars,message,...(value==null?{}:{value})});
   const has=char=>!!font.charToGlyphIndex(char);
@@ -67,6 +69,14 @@ export async function assessFont(record,{minGap=16,hornTolerance=20}={}){
   }
   add(invalid.length?'fail':'pass','outline',invalid.slice(0,20).join(' '),invalid.length?'Outline hoặc advance không hợp lệ.':'Không phát hiện tọa độ vô hạn hoặc advance âm trong các glyph đã đọc.');
   add(over.length?'warning':'pass','vertical',over.slice(0,30).join(' '),over.length?over.length+' glyph vượt ascender/descender; kiểm nguy cơ cắt dấu trong ứng dụng thực tế.':'Outline nằm trong ascender/descender đã khai báo.');
+  // Bảng font của đúng file này (tên, tiếng Việt, NFD, thông số dòng) và kết quả duyệt nét lúc tạo kiểu.
+  const release=checkRelease(buffer);findings.push(...release);
+  // Font viết tay có thể cố ý nối chấm vào thân nên ở đây chỉ nhắc; bộ font đem bán thì scripts/release-font.cjs chặn.
+  const partial=missingParts(font);
+  if(partial.length)add('warning','missing-part',partial.join(' '),'Ký tự thiếu bộ phận (ví dụ ? không có chấm dưới) hoặc các mảnh dính liền.');
+  const holed=pinholes(font,[...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzĐđ0123456789/-–—!?().,;:%#*+=[]$₫&@']);
+  if(holed.length)add('warning','pinhole',holed.join(' '),'Có lỗ kim hoặc khe hẹp nằm trong nét (thường do dò ảnh); in lớn sẽ thấy. Mở Font Lab xóa vòng nhỏ đó.');
+  for(const p of record.quality?.evenness||[])add('fail','style-'+p.rule,p.chars,p.message);
   const accented=required.filter(c=>[...c.normalize('NFD')].length>1&&has(c));
   let tested=0,unresolved=0;
   for(const char of accented){
@@ -105,7 +115,7 @@ export async function assessFont(record,{minGap=16,hornTolerance=20}={}){
     add(d>hornTolerance?'warning':'info','horn-pair',pair,'Chênh đỉnh outline '+d.toFixed(1)+' / 1000 em. Đây là chỉ báo hình học; cần nhìn vị trí và hình râu thực tế.',Math.round(d*10)/10);
   }
   const combining=[...'\u0300\u0301\u0309\u0303\u0323\u0302\u0306\u031b'].filter(c=>!has(c));
-  add('manual','nfd',combining.map(c=>'U+'+c.codePointAt(0).toString(16).toUpperCase()).join(' '),combining.length?'Thiếu '+combining.length+' mã dấu kết hợp trong cmap; chưa xác minh hiển thị NFD.':'Có mã dấu kết hợp; vẫn cần kiểm vị trí dấu và shaping NFD trong ứng dụng thực tế.');
+  if(!release.some(f=>f.rule==='nfd'))add('manual','nfd',combining.map(c=>'U+'+c.codePointAt(0).toString(16).toUpperCase()).join(' '),combining.length?'Thiếu '+combining.length+' mã dấu kết hợp trong cmap; chưa xác minh hiển thị NFD.':'Có mã dấu kết hợp; vẫn cần kiểm vị trí dấu và shaping NFD trong ứng dụng thực tế.');
   add('manual','optical','','Cần duyệt bằng mắt: hòa hợp nét, hình râu, hỏi/ngã, chấm i, độ rõ ở cỡ nhỏ, thiết kế Italic và hai dòng.');
   return {record,font,coverage,findings,measured,tested,checkedPairs,threshold:{minGap,hornTolerance},time:new Date().toISOString(),counts:{fail:findings.filter(f=>f.status==='fail').length,warning:findings.filter(f=>f.status==='warning').length,manual:findings.filter(f=>f.status==='manual').length}};
 }

@@ -39,6 +39,7 @@ function parse(buffer) {
 }
 
 // Đọc các tên chính: { family, style, typoFamily, typoStyle, full, postscript }.
+import { styleNames } from '../src/finish-font.js';
 export function readFontNames(buffer) {
   const { view, tables } = parse(buffer), table = tables.find(t => t.tag === 'name');
   if (!table) return {};
@@ -50,7 +51,7 @@ export function readFontNames(buffer) {
     const english = platform === 3 ? language === 0x409 : platform === 1 ? language === 0 : true;
     if (english && !(id in names && platform !== 3)) names[id] = text;
   }
-  return { family: names[1], style: names[2], unique: names[3], full: names[4], postscript: names[6], typoFamily: names[16], typoStyle: names[17] };
+  return { family: names[1], style: names[2], unique: names[3], version: names[5], full: names[4], postscript: names[6], typoFamily: names[16], typoStyle: names[17] };
 }
 
 // Đặt tên family mới (giữ nguyên tên kiểu: Thin Italic, Bold...). Trả về ArrayBuffer font mới.
@@ -63,8 +64,10 @@ export function renameFontFamily(buffer, newFamily) {
   const legacyFamily = current.typoFamily && current.family && current.family.startsWith(current.typoFamily)
     ? newFamily + current.family.slice(current.typoFamily.length) : newFamily;
   const full = style === 'Regular' ? newFamily : newFamily + ' ' + style;
-  const postscript = (newFamily.replace(/[^A-Za-z0-9]/g, '') + '-' + style.replace(/[^A-Za-z0-9]/g, '')).slice(0, 63);
-  const replacement = { 1: legacyFamily, 3: postscript + ';XuongFont', 4: full, 6: postscript, 16: newFamily };
+  // Tên PostScript chỉ có chữ không dấu ("Sử Việt" → "SuViet", không phải "SVit").
+  const made = styleNames(newFamily, style), postscript = made[6];
+  // Font Xưởng đóng gói: đặt trọn bộ tên theo cùng một cách. Font nhà thiết kế khác: chỉ đổi phần tên family.
+  const replacement = current.version?.includes('Xuong Font release') ? { ...made, 5: current.version } : { 1: legacyFamily, 3: postscript + ';XuongFont', 4: full, 6: postscript, 16: newFamily };
   void legacyStyle;
   // Viết lại bảng name (format 0) với chuỗi mới cho ID 1, 3, 4, 6, 16; các bản ghi khác giữ nguyên chuỗi.
   const base = nameTable.offset, count = read(view, base + 2, 2), strings = base + read(view, base + 4, 2);
@@ -76,7 +79,8 @@ export function renameFontFamily(buffer, newFamily) {
     records.push({ platform, encoding, language, id, bytes });
   }
   // Font chưa có ID 16 mà family gốc khác: thêm bản ghi Windows tiếng Anh cho ID 16.
-  if (!records.some(r => r.id === 16) && legacyFamily !== newFamily) records.push({ platform: 3, encoding: 1, language: 0x409, id: 16, bytes: encode(newFamily, 3) });
+  if (replacement[17]) { for (const id of [16, 17]) if (!records.some(r => r.id === id)) records.push({ platform: 3, encoding: 1, language: 0x409, id, bytes: encode(replacement[id], 3) }); }
+  else if (!records.some(r => r.id === 16) && legacyFamily !== newFamily) records.push({ platform: 3, encoding: 1, language: 0x409, id: 16, bytes: encode(newFamily, 3) });
   records.sort((a, b) => a.platform - b.platform || a.encoding - b.encoding || a.language - b.language || a.id - b.id);
   const storage = records.reduce((n, r) => n + r.bytes.length, 0), headerSize = 6 + 12 * records.length;
   const name = new Uint8Array(headerSize + storage), nv = new DataView(name.buffer);

@@ -6,6 +6,7 @@ const svg2ttf = require('svg2ttf');
 const ttf2woff = require('ttf2woff');
 const { addKerning } = require('./kern-table');
 const { applyStyleMetadata } = require('./font-style-metadata');
+const { finishFont } = require('./finish-font');
 const { UPM, ASCENT, DESCENT, XH, CAP } = require('./metrics');
 
 const esc = (ch) => '&#x' + ch.codePointAt(0).toString(16).toUpperCase() + ';';
@@ -17,7 +18,7 @@ const escAttr = (s) => s.replace(/[&<>"']/g, (c) => `&#x${c.codePointAt(0).toStr
  * @param {{wordSpace?:number}} opts
  * @returns {Buffer} TTF
  */
-function buildTTF(name, glyphs, { wordSpace = 300, ascent = ASCENT, descent = DESCENT, kerning = [], familyName = name, styleName = 'Regular', weight = 400, italic = false, angle = 12 } = {}) {
+function buildTTF(name, glyphs, { wordSpace = 300, ascent = ASCENT, descent = DESCENT, kerning = [], familyName = name, styleName = 'Regular', weight = 400, italic = false, angle = 12, fsType, legal } = {}) {
   const id = name.replace(/[^A-Za-z0-9_-]+/g, '') || 'DrawYourFont';
   const parts = [
     `<?xml version="1.0" encoding="UTF-8"?>`,
@@ -34,7 +35,9 @@ function buildTTF(name, glyphs, { wordSpace = 300, ascent = ASCENT, descent = DE
   }
   parts.push(`</font></defs></svg>`);
   const ttf = svg2ttf(parts.join('\n'), { familyname: familyName, subfamilyname: styleName, fullname: name, description: 'Made with draw-your-font', url: 'https://github.com/danilo-znamerovszkij/draw-your-font' });
-  return Buffer.from(applyStyleMetadata(kerning.length ? addKerning(ttf.buffer, kerning) : ttf.buffer, { weight, italic, angle }));
+  // Mọi file xuất đi qua bộ đóng gói phát hành (tên, bảng tiếng Việt, NFD, thông số dòng). Tên family có thể kèm sẵn tên kiểu.
+  return Buffer.from(finishFont(applyStyleMetadata(kerning.length ? addKerning(ttf.buffer, kerning) : ttf.buffer, { weight, italic, angle }),
+    { family: familyName, style: styleName, weight, italic, angle, fsType, legal, kerning }));
 }
 
 function toWoff(ttf) {

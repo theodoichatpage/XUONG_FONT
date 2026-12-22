@@ -18,3 +18,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: npm run check:release
+      - run: npm run check:quality
+      - run: npm run check:family

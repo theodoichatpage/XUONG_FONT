@@ -44,7 +44,8 @@ function addKerning(bytes, charPairs) {
   const ids = readGlyphIds(source, count);
   const pairs = charPairs.map(([left, right, value]) => [ids.get(left.codePointAt(0)), ids.get(right.codePointAt(0)), value])
     .filter(([left, right]) => left && right);
-  if (!pairs.length) return bytes;
+  // Một bảng con kern dài tối đa 65535 byte (10 920 cặp). Nhiều hơn thì chỉ ghi ở GPOS (bộ đóng gói nhận thẳng danh sách cặp).
+  if (!pairs.length || pairs.length > 10920) return bytes;
   const kernLength = 18 + 6 * pairs.length;
   const oldSize = Math.ceil(bytes.length / 4) * 4;
   const kernOffset = oldSize + 16;

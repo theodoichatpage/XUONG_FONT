@@ -12,6 +12,9 @@ const checkSet = new Set(charset);
 const { applyStyleMetadata } = require('../src/font-style-metadata');
 const escapeXML = value => String(value).replace(/[&<>"']/g, ch => '&#' + ch.codePointAt(0) + ';');
 const { addKerning } = require('../src/kern-table');
+const { finishFont } = require('../src/finish-font');
+import { compareStyle, measureStyle } from './style-evenness.js';
+import { collisionKerning, mergeKerning } from './collision-kerning.js';
 
 // Chữ Việt có dấu (trừ râu ơ ư và Đ đ vốn liền thân).
 const isAccented = char => checkSet.has(char) && [...char.normalize('NFD')].length > 1;
@@ -34,7 +37,7 @@ function fromD(d, upm) {
 // Ghép lại giữ đúng bố cục dấu của chính font (người dùng 22/11/2026: hệ dấu xây từ thông số font gốc): tách glyph
 // gốc thành thân (cả râu, gạch Đ, chấm i có sẵn) và dấu rời; thân đổi độ đậm đầy đủ, dấu lấy từ bản đổi độ đậm nhẹ,
 // đặt lại theo đúng khoảng cách tới đỉnh/chân thân và lệch ngang như glyph gốc. Không dùng cỡ/khoảng hở của font khác.
-function splitMarks(path, capHeight, reference) {
+function splitMarks(path, capHeight, reference, horned = false) {
   const parts = [];
   for (const command of path.commands) { if (command.type === 'M') parts.push([]); parts.at(-1)?.push(command); }
   // Khung đúng theo đường cong (không lấy điểm điều khiển: điểm điều khiển vồng trên đỉnh o làm đỉnh thân cao hơn
@@ -50,6 +53,8 @@ function splitMarks(path, capHeight, reference) {
   // Đỉnh thân tính từ các contour chạm vùng chân; contour vẽ chồng lên thân (râu ơ ư vẽ thành contour riêng) bắt đầu
   // thấp hơn đỉnh thân nên thuộc thân, không phải dấu.
   const anchorTop = Math.max(...anchor.map(b => b.y1));
+  // Chân thân có thể cao hơn đường chân (Y của Sử Việt Kiêu Hùng): chấm nặng nằm dưới chân thân là dấu, không so với số 0.
+  const mainBox = boxes[areas.indexOf(main)], foot = Math.max(2, Math.min(mainBox.y0, ...boxes.filter((b, k) => k !== areas.indexOf(main) && b.y0 > Math.min(...boxes.map(x => x.y0))).map(b => b.y1 - 4)) + 2);   // chỉ mẩu thấp nhất là chấm
   const body = [], marks = [];
   // Dấu trên: contour ngoài nằm hẳn trên vùng chân (y0 ≥ 0.3 chiều cao hoa), kể cả hỏi của ở (thấp hơn đầu râu).
   // Dấu dưới (nặng): contour ngoài nằm hẳn dưới đường chân.
@@ -64,36 +69,51 @@ function splitMarks(path, capHeight, reference) {
     // đỉnh thân của chính bản này (contour chạm vùng chân) cũng là dấu.
     const lightAnchor = boxes.filter(b => b.y0 < low), lightTop = lightAnchor.length ? Math.max(...lightAnchor.map(b => b.y1)) : Infinity;
     parts.forEach((cmds, k) => { const b = boxes[k], outer = Math.sign(areas[k]) === Math.sign(main);
-      (outer && (b.y0 >= upFrom || (ups.length && b.y0 >= lightTop + 2)) ? marks.push({ cmds, b, upper: true }) : outer && b.y1 <= downTo && b.y1 <= 2 ? marks.push({ cmds, b, upper: false }) : body.push(cmds)); });
+      (outer && (b.y0 >= upFrom || (ups.length && b.y0 >= lightTop + 2)) ? marks.push({ cmds, b, upper: true }) : outer && b.y1 <= downTo && b.y1 <= foot ? marks.push({ cmds, b, upper: false }) : body.push(cmds)); });
   }
-  else parts.forEach((cmds, k) => { const b = boxes[k], outer = Math.sign(areas[k]) === Math.sign(main);
-    (outer && b.y0 >= anchorTop - 2 ? marks.push({ cmds, b, upper: true }) : outer && b.y1 <= 2 && parts.length > 1 && Math.abs(areas[k]) < Math.abs(main) * .2 ? marks.push({ cmds, b, upper: false }) : body.push(cmds)); });
+  // Ở Ử ở ử: râu liền thân cao hơn đáy dấu hỏi nên so với đỉnh thân (đã gồm râu) thì hỏi bị tính là thân, thu mảnh cùng thân và
+  // tan mất. Contour ngoài nằm ở phần trên, giữa thân chữ (râu nằm ở mép phải) là dấu.
+  const span = { x0: Math.min(...anchor.map(b => b.x0)), x1: Math.max(...anchor.map(b => b.x1)) };
+  const overHorn = b => horned && b.y0 > .8 * anchorTop && Math.abs((b.x0 + b.x1) / 2 - (span.x0 + span.x1) / 2) < .25 * (span.x1 - span.x0);
+  if (!reference) parts.forEach((cmds, k) => { const b = boxes[k], outer = Math.sign(areas[k]) === Math.sign(main);
+    (outer && (b.y0 >= anchorTop - 2 || overHorn(b)) ? marks.push({ cmds, b, upper: true }) : outer && b.y1 <= foot && parts.length > 1 && Math.abs(areas[k]) < Math.abs(main) * .2 ? marks.push({ cmds, b, upper: false }) : body.push(cmds)); });
   if (!marks.length) return null;
   const bodyPath = new opentype.Path(); bodyPath.commands = body.flat().map(c => ({ ...c }));
   const bb = boxOf(body.flat());
   return { body: bodyPath, marks, top: bb.y1, bottom: bb.y0, cx: (bb.x0 + bb.x1) / 2 };
 }
 function recomposeOwn(entry, bodyWeigh, capHeight, markWeigh) {
-  const original = splitMarks(entry.original, capHeight);
+  const original = splitMarks(entry.original, capHeight, undefined, entry.horned);
   // Không có dấu rời (Ơ Ư: râu vẽ chồng thành contour riêng làm đổi phép đếm): đổi độ đậm cả glyph như chữ thường.
-  if (!original) { const whole = bodyWeigh(entry.original); return whole?.commands?.length ? whole : null; }
+  if (!original) { const whole = bodyWeigh(entry.original, entry.amount, entry.horned); return whole?.commands?.length ? whole : null; }
   let light = splitMarks(entry.light, capHeight, original);
   // Bản đổi độ đậm nhẹ phải còn đủ mọi dấu của glyph gốc: tâm mỗi dấu gốc nằm trong một dấu của bản nhẹ (so tâm,
   // không so khung chồng nhau: khung mũ và hỏi của ẩ chồng lên nhau nên mất mũ vẫn tưởng còn đủ).
   const holds = (m, l) => { const x = (m.b.x0 + m.b.x1) / 2, y = (m.b.y0 + m.b.y1) / 2; return l.b.x0 <= x && x <= l.b.x1 && l.b.y0 <= y && y <= l.b.y1; };
-  const complete = light?.marks.length && original.marks.every(m => light.marks.some(l => l.upper === m.upper && holds(m, l)));
+  // Bước dò độ mảnh có lúc thu quá tay: dấu vỡ thành mẩu hay còn như sợi tóc (hỏi của Ở ExtraLight, Ử Thin của Sử Việt Kiêu
+  // Hùng). Khác số mẩu hoặc còn dưới 40% mực gốc cũng coi như mất dấu.
+  const inkOf = cmds => { const p = new opentype.Path(); p.commands = cmds; return Math.abs(contours(p).reduce((sum, c) => sum + CL.Clipper.Area(c), 0)); };
+  const complete = light?.marks.length === original.marks.length && original.marks.every(m => light.marks.some(l => l.upper === m.upper && holds(m, l) && inkOf(l.cmds) >= .4 * inkOf(m.cmds)));
+  // Nặng là chấm đặc: giữ nguyên cỡ, không thu như nét.
+  if (complete && entry.amount < 0) light = { ...light, marks: light.marks.map(l => l.upper ? l : original.marks.find(m => !m.upper && holds(m, l)) || l) };
   // Bản đổi độ đậm nhẹ mất dấu (dấu mảnh tan khi thu, dấu tầng dưới dính thân): lấy dấu của glyph gốc, đổi độ đậm
   // riêng phần dấu (0.27 lần), đặt theo thân gốc. Nặng là chấm đặc: giữ nguyên.
   if (!complete) {
     const marks = original.marks.map(mark => {
       if (!mark.upper || !markWeigh) return mark;
       const path = new opentype.Path(); path.commands = mark.cmds.map(c => ({ ...c }));
-      try { const thin = markWeigh(path); if (thin?.commands?.length) { const b = thin.getBoundingBox(); return { ...mark, cmds: thin.commands, b: { x0: b.x1, x1: b.x2, y0: b.y1, y1: b.y2 } }; } } catch { /* giữ dấu gốc */ }
+      for (const share of [1, .7, .4]) try { const thin = markWeigh(path, share); if (thin?.commands?.length && inkOf(thin.commands) >= .4 * inkOf(mark.cmds)) { const b = thin.getBoundingBox(); return { ...mark, cmds: thin.commands, b: { x0: b.x1, x1: b.x2, y0: b.y1, y1: b.y2 } }; } } catch { /* giữ dấu gốc */ }
       return mark;
     });
     light = { ...original, marks };
   }
-  const body = bodyWeigh(original.body);
+  // Ờ ớ ử ữ…: thân (cả râu) vẽ giống ơ ư gốc thì dùng đúng thân ơ ư đã đổi độ đậm, để râu cả nhóm giống nhau.
+  let body = null;
+  if (entry.horned && entry.hornRoot) {
+    const own = original.body.getBoundingBox(), root = entry.hornRoot.original.getBoundingBox(), ink = inkOf(original.body.commands), rootInk = inkOf(entry.hornRoot.original.commands);
+    if (Math.abs(ink / rootInk - 1) < .02 && ['x1', 'y1', 'x2', 'y2'].every(side => Math.abs(own[side] - root[side]) <= .005 * (capHeight / .7))) { body = new opentype.Path(); body.commands = entry.hornRoot.path.commands.map(c => { const n = { ...c }, dx = own.x1 - root.x1; for (const x of ['x', 'x1', 'x2']) if (Number.isFinite(n[x])) n[x] += dx; return n; }); }
+  }
+  body ??= bodyWeigh(original.body, entry.amount, entry.horned);
   if (!body?.commands?.length) return null;
   const box = body.getBoundingBox(), cx = (box.x1 + box.x2) / 2;
   const out = new opentype.Path(); out.commands = body.commands.map(c => ({ ...c }));
@@ -106,7 +126,9 @@ function recomposeOwn(entry, bodyWeigh, capHeight, markWeigh) {
     if (!own.length || !now.length) return upper ? box.y2 - light.top : box.y1 - light.bottom;
     return upper ? box.y2 + (edge(own, true) - original.top) - edge(now, true) : box.y1 - (original.bottom - edge(own, false)) - edge(now, false);
   };
-  const dyUp = shiftOf(true), dyDown = shiftOf(false);
+  // Chữ có râu: đỉnh khung thân là đầu râu, râu dời theo cách riêng nên không dùng làm mốc; đỉnh thân thật hạ đúng bằng độ thu.
+  const own = original.marks.filter(m => m.upper), now = light.marks.filter(m => m.upper);
+  const dyUp = entry.horned && entry.amount < 0 && own.length && now.length ? entry.amount + edge(own, true) - edge(now, true) : shiftOf(true), dyDown = shiftOf(false);
   for (const mark of light.marks) {
     const dy = mark.upper ? dyUp : dyDown, dx = cx - light.cx;
     for (const c of mark.cmds) { const n = { ...c }; for (const [x, y] of [['x', 'y'], ['x1', 'y1'], ['x2', 'y2']]) if (Number.isFinite(n[x])) { n[x] += dx; n[y] += dy; } out.commands.push(n); }
@@ -375,13 +397,204 @@ function reconnect(result, source, amount) {
       const reach = Math.abs(amount) * k;
       const neck = clip(CL.ClipType.ctIntersection, clip(CL.ClipType.ctIntersection, source, offsetPolygons([piece], reach, 2)), offsetPolygons(rest, reach, 2));
       if (!neck.length) continue;
-      const joined = clip(CL.ClipType.ctUnion, out, neck);
-      if (outers(joined).length < outers(out).length) { out = joined; break; }
+      // Cổ nối tròn mềm: gọt mũi lởm chởm ở chỗ hai vùng giao nhau; gọt mà đứt thì giảm dần, cuối cùng mới dùng nguyên vùng nối.
+      const round = by => { const o = new CL.ClipperOffset(2, 4), res = new CL.Paths(); o.AddPaths(neck, CL.JoinType.jtRound, CL.EndType.etClosedPolygon); o.Execute(res, -by); const back = new CL.ClipperOffset(2, 4), done = new CL.Paths(); if (res.length) { back.AddPaths(res, CL.JoinType.jtRound, CL.EndType.etClosedPolygon); back.Execute(done, by); } return done; };
+      let linked = null;
+      for (const trial of [round(Math.abs(amount) * 12), round(Math.abs(amount) * 8), round(Math.abs(amount) * 4), neck]) {
+        const joined = trial.length ? clip(CL.ClipType.ctUnion, out, trial) : out;
+        if (outers(joined).length < outers(out).length) { linked = joined; break; }
+      }
+      if (linked) { out = linked; break; }
     }
   }
   return out;
 }
-function reweigh(path, amount, stemRatio = 1, newStem = 0, capHeight = 0) {
+// Thu mảnh theo tỷ lệ độ dày tại chỗ (skill, Tạo family): thu cùng một độ làm thanh ngang mảnh (t, đ, H) tan còn sợi tóc và
+// phẩy, móc cụt thành chấm, trong khi nét thân còn đủ dày. Phần nét mảnh hơn hẳn thân được tách ra (chỗ hình tròn cỡ nét
+// không lọt vào được) và thu theo chính bề dày của nó, rồi nối lại vào thân. Góc nhỏ thường (dư ở góc 90°) không tính.
+function keepThin(result, source, amount, stemRatio) {
+  if (!(stemRatio < 1)) return result;
+  const a = Math.abs(amount) * 16, r = a / (1 - .6 * stemRatio);
+  const grow = (paths, by) => { const o = new CL.ClipperOffset(2, 4), out = new CL.Paths(); if (paths.length) { o.AddPaths(paths, CL.JoinType.jtRound, CL.EndType.etClosedPolygon); o.Execute(out, by); } return out; };
+  const core = grow(grow(source, -r), r), thin = clip(CL.ClipType.ctDifference, source, core);
+  const outer = thin.filter(p => CL.Clipper.Orientation(p)), pieces = [], ink = paths => Math.abs(paths.reduce((sum, p) => sum + CL.Clipper.Area(p), 0));
+  // Cả chữ vốn mảnh (vòng của %, ngoặc): độ thu riêng của chữ đã lo, không tách từng khúc.
+  if (ink(thin) > .4 * ink(source)) return result;
+  for (const part of outer) {
+    const area = Math.abs(CL.Clipper.Area(part));
+    if (area < .8 * r * r) continue;
+    let length = 0; part.forEach((p, i) => { const q = part[(i + 1) % part.length]; length += Math.hypot(p.X - q.X, p.Y - q.Y); });
+    const thickness = 2 * area / length, own = (1 - stemRatio) * thickness / 2;
+    if (own >= a) continue;
+    // Trục của nét mảnh: hướng trải dài nhất. Mẩu không dài (góc, chỗ loe) để thu như thân.
+    let best = null;
+    for (let deg = 0; deg < 180; deg += 5) {
+      const c = Math.cos(deg * Math.PI / 180), n = Math.sin(deg * Math.PI / 180), along = part.map(p => p.X * c + p.Y * n), across = part.map(p => p.Y * c - p.X * n);
+      const l = Math.max(...along) - Math.min(...along), w = Math.max(...across) - Math.min(...across);
+      if (!best || l / w > best.ratio) best = { ratio: l / w, fill: area / (l * w), c, n };
+    }
+    if (best.ratio < 1.5 || best.fill < .42) continue;
+    // Thu theo bề dày của chính nó rồi kéo dài dọc trục tới khi chạm mép mới của thân, cắt trong nét gốc: không phình ngang.
+    let slim; try { slim = offsetPolygons([part], -own / 16, 2); } catch { continue; }
+    const step = a + own + 3 * 16, sx = Math.round(best.c * step), sy = Math.round(best.n * step), line = [{ X: -sx, Y: -sy }, { X: sx, Y: sy }];
+    const swept = slim.flatMap(p => [p, ...CL.Clipper.MinkowskiSum(p, line, false)]).map(p => CL.Clipper.Orientation(p) ? p : p.slice().reverse());
+    // Mẩu nào không bám chắc vào thân (chạm chỉ một sợi, hay mẩu vụn) thì bỏ: thà ngắn hơn chút còn hơn để vệt rời.
+    const width = (thickness - 2 * own) ** 2;
+    for (const piece of clip(CL.ClipType.ctIntersection, clip(CL.ClipType.ctUnion, swept, []), source).filter(p => CL.Clipper.Orientation(p)))
+      if (ink([piece]) > 2 * width && ink(clip(CL.ClipType.ctIntersection, [piece], result)) > width) pieces.push(piece);
+  }
+  if (!pieces.length) return result;
+  // Cổ nối mảnh dưới 8 đơn vị trông như vệt rời: thử co 4 đơn vị rồi nở lại, mẩu nào tách ra thành khối riêng thì không nhận.
+  const solids = paths => grow(paths, -4 * 16).filter(p => CL.Clipper.Orientation(p) && Math.abs(CL.Clipper.Area(p)) > 16 * 256).length;
+  let joined = result, count = solids(result);
+  for (const piece of pieces) { const next = clip(CL.ClipType.ctUnion, [...joined, piece], []), now = solids(next), firm = clip(CL.ClipType.ctIntersection, grow(grow(next, -4 * 16), 4 * 16), [piece]);
+    if (now <= count && ink(firm) > .6 * ink([piece])) { joined = next; count = now; } }
+  const shape = shapeOf(joined);
+  return shape === shapeOf(result) || shape === shapeOf(source) ? joined : result;
+}
+// Ơ Ư ơ ư kiểu mảnh: râu mảnh hơn thân nên thu chung một độ thì cổ râu đứt, vá lại thì lởm chởm. Tách râu (phần mà hình tròn
+// cỡ nét thân không lọt vào, ở góc trên bên phải), thân thu như chữ thường, râu thu nhẹ như dấu rồi dời sát vào thân mới.
+function thinHorned(path, amount, stemRatio, newStem, capHeight) {
+  const source = prepared(path).filter(p => Math.abs(CL.Clipper.Area(p)) > 36 * 256), stem = glyphStem(path) * 16;
+  if (!stem || !(amount < 0)) return null;
+  const grow = (paths, by, join = CL.JoinType.jtRound) => { const o = new CL.ClipperOffset(4, 4), out = new CL.Paths(); if (paths.length) { o.AddPaths(paths, join, CL.EndType.etClosedPolygon); o.Execute(out, by); } return out; };
+  const boxOf = p => ({ x0: Math.min(...p.map(q => q.X)), x1: Math.max(...p.map(q => q.X)), y0: Math.min(...p.map(q => q.Y)), y1: Math.max(...p.map(q => q.Y)) });
+  const all = boxOf(source.flat()), r = .42 * stem;
+  const horn = clip(CL.ClipType.ctDifference, source, grow(grow(source, -r), r + 8)).filter(p => CL.Clipper.Orientation(p))
+    .filter(p => { const b = boxOf(p); return b.x1 > all.x1 - .5 * (all.x1 - all.x0) && b.x0 > (all.x0 + all.x1) / 2 && b.y1 > all.y1 - 16 && b.y0 > all.y0 + .5 * (all.y1 - all.y0); })
+    .sort((a, b) => CL.Clipper.Area(b) - CL.Clipper.Area(a))[0];
+  if (!horn || CL.Clipper.Area(horn) < .07 * stem * stem) return null;
+  const rest = clip(CL.ClipType.ctDifference, source, grow([horn], 8)).filter(p => Math.abs(CL.Clipper.Area(p)) > 36 * 256);
+  const body = reweigh(toPath(rest, 0), amount, stemRatio, newStem, capHeight);
+  if (!body?.commands.length) return null;
+  // Cổ râu quá mảnh thì thu nhẹ cũng đứt: giữ nguyên nét râu.
+  let light = grow([horn], amount * 16 * .3); if (light.length !== 1) light = [horn];
+  const solid = prepared(body).map(p => p.map(q => ({ X: q.X - Math.round(amount * 16), Y: q.Y }))), area = paths => Math.abs(paths.reduce((sum, p) => sum + CL.Clipper.Area(p), 0));
+  // Dời râu về phía tâm trên của thân từng 2 đơn vị tới khi cắm đủ sâu.
+  const h = boxOf(light[0]), hx = (h.x0 + h.x1) / 2, hy = (h.y0 + h.y1) / 2, b = boxOf(solid.flat()), tx = b.x1 - stem * stemRatio * .5 - hx, ty = b.y1 - stem * .8 - hy, len = Math.hypot(tx, ty) || 1;
+  for (let step = 0; step <= 40; step++) {
+    const moved = light[0].map(q => ({ X: Math.round(q.X + tx / len * step * 32), Y: Math.round(q.Y + ty / len * step * 32) }));
+    if (area(clip(CL.ClipType.ctIntersection, [moved], solid)) < .02 * stem * stem) continue;
+    const joined = clip(CL.ClipType.ctUnion, [...solid, moved], []);
+    // Khe nhỏ kẹt giữa râu và thân (lòng giả): lấp đi, không tính là lòng chữ.
+    const solidShape = joined.filter(p => CL.Clipper.Orientation(p) || Math.abs(CL.Clipper.Area(p)) > .1 * stem * stem);
+    if (shapeOf(solidShape) === shapeOf(source)) return Object.assign(toPath(solidShape, amount), { horned: true });
+  }
+  return null;
+}
+// Bề dày nét thân của một chữ: trung vị các đoạn mực cắt ngang giữa chữ (thang đơn vị font).
+function glyphStem(path) {
+  const polygons = prepared(path); if (!polygons.length) return 0;
+  const ys = polygons.flat().map(p => p.Y), y0 = Math.min(...ys), y1 = Math.max(...ys), runs = [];
+  for (let k = 8; k <= 32; k++) {
+    const y = y0 + (y1 - y0) * k / 40 + .37, xs = [];
+    for (const polygon of polygons) polygon.forEach((p, i) => { const q = polygon[(i + 1) % polygon.length]; if (p.Y <= y !== q.Y <= y) xs.push(p.X + (y - p.Y) / (q.Y - p.Y) * (q.X - p.X)); });
+    xs.sort((a, b) => a - b); for (let i = 0; i + 1 < xs.length; i += 2) if (xs[i + 1] - xs[i] > 16) runs.push((xs[i + 1] - xs[i]) / 16);
+  }
+  runs.sort((a, b) => a - b); return runs[Math.floor(runs.length / 2)] || 0;
+}
+// Thu mảnh theo bề dày tại từng điểm: mỗi điểm viền lùi vào (1 − ratio)/2 bề dày nét ngay chỗ đó, nhiều nhất `most`. Nét thuôn
+// (ngoặc, phẩy, ngã, vòng %) giữ nguyên đầu nhọn và chiều dài; thu cùng một độ thì đầu nhọn đứt rồi bị vá thành cục.
+function thinLocally(path, ratio, most, shift = 0) {
+  // Viền răng cưa do dò ảnh (dấu / của Sử Việt Kiêu Hùng) làm hướng lùi loạn: không ra bản sạch thì nắn viền dần rồi thử lại.
+  const around = paths => paths.reduce((sum, p) => sum + p.reduce((t, a, i) => { const b = p[(i + 1) % p.length]; return t + Math.hypot(a.X - b.X, a.Y - b.Y); }, 0), 0);
+  const drawn = prepared(path), rough = around(drawn.map(p => straighten(p, 5))) < .985 * around(drawn);
+  for (const smooth of rough ? [5, 3, 1.5, 0] : [0, 1.5, 3, 5]) { const out = thinOnce(path, ratio, most, shift, smooth); if (out) return out; }
+  return null;
+}
+// Bỏ điểm nằm lệch dưới `tolerance` khỏi đường thẳng nối hai điểm giữ lại (Douglas–Peucker, viền kín).
+function straighten(polygon, tolerance) {
+  if (!tolerance || polygon.length < 5) return polygon;
+  // Chi tiết nhỏ (chấm, phẩy) nắn theo cỡ của nó, kẻo hình tròn thành đa giác.
+  const xs = polygon.map(p => p.X), ys = polygon.map(p => p.Y); tolerance = Math.min(tolerance, .01 * Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 16);
+  let far = 0; polygon.forEach((p, i) => { if (Math.hypot(p.X - polygon[0].X, p.Y - polygon[0].Y) > Math.hypot(polygon[far].X - polygon[0].X, polygon[far].Y - polygon[0].Y)) far = i; });
+  const run = list => {
+    const a = list[0], b = list.at(-1), l = Math.hypot(b.X - a.X, b.Y - a.Y) || 1; let worst = 0, at = 0;
+    for (let i = 1; i < list.length - 1; i++) { const d = Math.abs((list[i].X - a.X) * (b.Y - a.Y) - (list[i].Y - a.Y) * (b.X - a.X)) / l; if (d > worst) { worst = d; at = i; } }
+    return worst > tolerance * 16 ? [...run(list.slice(0, at + 1)).slice(0, -1), ...run(list.slice(at))] : [a, b];
+  };
+  const out = [...run(polygon.slice(0, far + 1)).slice(0, -1), ...run([...polygon.slice(far), polygon[0]]).slice(0, -1)];
+  return out.length > 2 ? out : polygon;
+}
+function thinOnce(path, ratio, most, shift, smooth) {
+  const all = clip(CL.ClipType.ctUnion, prepared(path), []);
+  if (!all.length || !(ratio < 1)) return null;
+  const full = Math.abs(all.reduce((sum, p) => sum + CL.Clipper.Area(p), 0));
+  // Lỗ kim, hạt bụi do dò ảnh: không phải lòng chữ, để lại thì thu mảnh sẽ nở to ra.
+  // Khe dò ảnh dài mà hẹp (gạch — của Sử Việt Kiêu Hùng) cũng vậy: nhỏ hơn 3% mực và hẹp dưới 1/4 bề dày nét.
+  const breadth = p => { let l = 0; p.forEach((a, i) => { const b = p[(i + 1) % p.length]; l += Math.hypot(a.X - b.X, a.Y - b.Y); }); return 2 * Math.abs(CL.Clipper.Area(p)) / (l || 1); };
+  const stroke = Math.max(...all.filter(p => CL.Clipper.Orientation(p)).map(breadth));
+  const speck = p => { const area = Math.abs(CL.Clipper.Area(p)); return area <= Math.max(36 * 256, .01 * full) || (!CL.Clipper.Orientation(p) && area < .03 * full && breadth(p) < .25 * stroke); };
+  const source = all.filter(p => !speck(p)).map(p => straighten(p, smooth));
+  const split = source.map(p => { const xs = p.map(q => q.X), ys = p.map(q => q.Y), step = Math.max(2 * 16, Math.min(10 * 16, Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 30)); return p.flatMap((a, i) => { const b = p[(i + 1) % p.length], n = Math.max(1, Math.ceil(Math.hypot(b.X - a.X, b.Y - a.Y) / step)); return Array.from({ length: n }, (_, k) => ({ X: a.X + (b.X - a.X) * k / n, Y: a.Y + (b.Y - a.Y) * k / n })); }).filter((a, i, list) => { const b = list[(i + 1) % list.length]; return Math.hypot(a.X - b.X, a.Y - b.Y) > 8; }); });
+  const edges = split.flatMap(p => p.map((a, i) => [a, p[(i + 1) % p.length]]));
+  const out = split.map(p => {
+    const xs = p.map(q => q.X), ys = p.map(q => q.Y), small = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) < 250 * 16;   // phẩy, chấm: đầu tròn sang đuôi nhọn phải đổi dần
+    const n = p.length, side = p.map((a, i) => { const b = p[(i + 1) % n], l = Math.hypot(b.X - a.X, b.Y - a.Y); return { nx: -(b.Y - a.Y) / l, ny: (b.X - a.X) / l, l, mx: (a.X + b.X) / 2, my: (a.Y + b.Y) / 2 }; });
+    const raw = side.map(e => {
+      let depth = Infinity, facing = -1;
+      for (const [a, b] of edges) { const fx = b.X - a.X, fy = b.Y - a.Y, den = e.nx * fy - e.ny * fx; if (Math.abs(den) < 1e-9) continue; const t = ((a.X - e.mx) * fy - (a.Y - e.my) * fx) / den, u = ((a.X - e.mx) * e.ny - (a.Y - e.my) * e.nx) / den; if (t > 4 && u >= 0 && u <= 1 && t < depth) { depth = t; facing = (fx * -e.ny + fy * e.nx) / Math.hypot(fx, fy); } }
+      // Gặp cạnh không đối diện (góc đầu nét) thì chưa phải bề dày nét: lấy theo chỗ gần nhất đo được.
+      return facing > .45 ? depth : NaN;
+    });
+    // Trung vị một đoạn quanh điểm đo: chỗ hai nét cắt nhau (#, *) dày vọt lên không tính; chỗ thuôn nhỏ thật thì giữ.
+    const same = (i, j) => side[i].nx * side[j].nx + side[i].ny * side[j].ny > .5;
+    const depths = raw.map((v, i) => { const near = []; for (const way of [-1, 1]) for (let k = way < 0 ? 0 : 1; k <= 14; k++) { const j = (i + way * k + n * 14) % n; if (!same(i, j)) break; if (Number.isFinite(raw[j])) near.push(raw[j]); } if (!near.length) return NaN; const nearest = Number.isFinite(v) ? v : near[0]; near.sort((a, b) => a - b); return Math.min(nearest, 1.15 * near[near.length >> 1]); });
+    // Đầu nét (cạnh đối diện ở tận đầu kia, xa hơn hẳn bề dày nét) không phải bề dày: lùi theo mép nét ngay cạnh nó, bên nào
+    // mảnh hơn thì theo bên đó, để đầu loe và mũi nhọn không bị khoét.
+    const usual = depths.filter(Number.isFinite).sort((a, b) => a - b), typical = usual[usual.length >> 1];
+    if (!typical) return p.map(q => ({ X: Math.round(q.X), Y: Math.round(q.Y) }));
+    const moves = depths.map(v => Number.isFinite(v) && v < 3 * typical ? Math.min(most * 16, v * (1 - ratio) / 2) : NaN);
+    const beside = (i, way) => { for (let k = 1; k < n; k++) { const v = moves[(i + way * k + n * k) % n]; if (Number.isFinite(v)) return v; } return 0; };
+    const filled = moves.map((v, i) => Number.isFinite(v) ? v : Math.min(beside(i, -1), beside(i, 1)));
+    // Làm mượt dọc viền trong cùng một cạnh cong; không trộn qua góc.
+    const bend = (i, j) => side[i].nx * side[j].nx + side[i].ny * side[j].ny > (small ? .3 : .8);
+    let d = filled; for (let pass = 0; pass < (small ? 30 : 5); pass++) d = d.map((v, i) => { const a = (i - 1 + n) % n, b = (i + 1) % n, near = [v, v]; if (bend(i, a)) near.push(d[a]); if (bend(i, b)) near.push(d[b]); return near.reduce((x, y) => x + y) / near.length; });
+    return p.map((q, i) => {
+      const a = side[(i - 1 + n) % n], b = side[i], da = d[(i - 1 + n) % n], db = d[i], den = a.nx * b.ny - a.ny * b.nx, dot = a.nx * b.nx + a.ny * b.ny;
+      let dx, dy;
+      if (Math.abs(den) > .3) { dx = (da * b.ny - db * a.ny) / den; dy = (a.nx * db - b.nx * da) / den; }
+      else { const sx = a.nx + b.nx, sy = a.ny + b.ny, l = Math.hypot(sx, sy); if (dot < 0 || !l) { dx = 0; dy = 0; } else { dx = sx / l * (da + db) / 2; dy = sy / l * (da + db) / 2; } }
+      const far = Math.hypot(dx, dy), cap = 2.2 * Math.max(da, db); if (far > cap) { dx *= cap / far; dy *= cap / far; }
+      return { X: Math.round(q.X + dx), Y: Math.round(q.Y + dy) };
+    });
+  });
+  // Gai mảnh ở mũi nhọn: co 1,2 đơn vị rồi nở lại, phần không đủ dày biến mất.
+  const swell = (paths, by) => { const o = new CL.ClipperOffset(3, 4), res = new CL.Paths(); if (paths.length) { o.AddPaths(paths, CL.JoinType.jtMiter, CL.EndType.etClosedPolygon); o.Execute(res, by); } return res; };
+  const around = paths => paths.reduce((sum, p) => sum + p.reduce((t, a, i) => { const b = p[(i + 1) % p.length]; return t + Math.hypot(a.X - b.X, a.Y - b.Y); }, 0), 0);
+  const clean = CL.Clipper.CleanPolygons(swell(swell(clip(CL.ClipType.ctIntersection, CL.Clipper.SimplifyPolygons(out, CL.PolyFillType.pftPositive), source), -1.2 * 16), 1.2 * 16), 6).filter(p => p.length > 2 && Math.abs(CL.Clipper.Area(p)) > 36 * 256);
+  return shapeOf(clean) === shapeOf(source) && around(clean) < 1.02 * around(source) ? toPath(clean, shift) : null;
+}
+// Bản thu mảnh sạch: nằm trong nét gốc (đã dời theo độ thu) và chu vi không phình (viền không mọc gai).
+function tidyThinning(out, path, amount) {
+  const source = prepared(path), thin = prepared(out), length = paths => paths.reduce((sum, polygon) => sum + polygon.reduce((t, p, i) => { const q = polygon[(i + 1) % polygon.length]; return t + Math.hypot(p.X - q.X, p.Y - q.Y); }, 0), 0);
+  const back = thin.map(polygon => polygon.map(p => ({ X: p.X - Math.round(amount * 16), Y: p.Y }))), room = offsetPolygons(source, 1, 2);
+  const outside = clip(CL.ClipType.ctDifference, back, room).reduce((sum, p) => sum + CL.Clipper.Area(p), 0) / 256;
+  return Math.abs(outside) < 20 && length(thin) < 1.08 * length(source);
+}
+// Độ thu riêng từng chữ: chữ có nét dày hơn (E, K, O của Sử Việt Kiêu Hùng dày hơn D 1,3 lần) thu nhiều hơn, để kiểu mảnh giữ
+// đúng độ đều nét của bản gốc. Chữ có dấu theo chữ gốc của nó. Làm đậm giữ nguyên một độ.
+function amountsFor(source, amount, stemRatio, newStem, capHeight) {
+  const settled = new Map();
+  const stems = new Map(), of = char => { if (!stems.has(char)) { const g = source.charToGlyph(char); stems.set(char, g?.index && g.path.commands.length ? glyphStem(g.path) : 0); } return stems.get(char); };
+  const letters = [...'ABDEHIKLMNOPRTUabdeghiklmnopqrtu'].map(of).filter(Boolean).sort((a, b) => a - b), middle = letters[Math.floor(letters.length / 2)];
+  return chars => {
+    if (!(amount < 0) || !middle) return amount;
+    const char = chars.find(c => /[\p{L}\p{N}]/u.test(c)) || chars.find(c => c.trim()); if (!char) return amount;
+    // Ơ Ư vẽ riêng, thân có thể dày hơn O U: đo trên chính chữ có râu.
+    const parts = char.normalize('NFD'), horned = parts.includes('\u031b') ? (parts[0] + '\u031b').normalize('NFC') : null;
+    const root = { 'Đ': 'D', 'đ': 'd' }[char] || (horned && of(horned) ? horned : parts[0]), own = of(root);
+    if (!own) return amount;
+    if (!settled.has(root)) {
+      // Thu theo độ riêng mà phải cắt góc hẹp hay đổi lòng chữ (số 3, 5) thì chữ đó dùng độ chung.
+      const wanted = amount * Math.max(/[\p{L}\p{N}]/u.test(root) ? .6 : .25, Math.min(1.4, own / middle)), path = source.charToGlyph(root).path;
+      const safe = value => { try { const out = (/[ơưƠƯ]/.test(root) && thinHorned(path, value, stemRatio, newStem, capHeight)) || reweigh(path, value, stemRatio, newStem, capHeight, /[ơưƠƯ]/.test(root)); return !out.compromised && !out.patched && topology(out) === topology(path) && (out.horned || tidyThinning(out, path, value)); } catch { return false; } };
+      settled.set(root, [wanted, (2 * wanted + amount) / 3, (wanted + 2 * amount) / 3].find(safe) ?? amount);
+    }
+    return settled.get(root);
+  };
+}
+function reweigh(path, amount, stemRatio = 1, newStem = 0, capHeight = 0, keepBits = false) {
   // Hạt bụi dò ảnh (< 6×6 đơn vị) bỏ trước khi đổi độ đậm, kẻo làm đậm phóng nó thành chấm thật.
   const source = prepared(path).filter(p => Math.abs(CL.Clipper.Area(p)) > 36 * 256), before = shapeOf(source);
   if (amount < 0) {
@@ -391,11 +604,18 @@ function reweigh(path, amount, stemRatio = 1, newStem = 0, capHeight = 0) {
     // chỉ ngắn lại một chút, không làm cả kiểu thất bại.
     const islands = polygons => newStem ? polygons.filter(polygon => !(CL.Clipper.Orientation(polygon) && polygons.length > 1
       && Math.abs(CL.Clipper.Area(polygon)) < (newStem * 16) ** 2)) : polygons;
-    const spiked = reconnect(truncateSpikes(source, amount, stemRatio, newStem, capHeight), source, amount);
-    const cut = truncateSpikes.lastCut;
-    const trimmed = islands(spiked);
+    let sharp = truncateSpikes(source, amount, stemRatio, newStem, capHeight); const cut = truncateSpikes.lastCut;
+    // Mọi điểm còn lại phải cách viền gốc đủ độ thu; phần ló ra ngoài (vệt ở đầu cựa M) là sai số của phép kéo mũi.
+    if (stemRatio < 1) { const inside = clip(CL.ClipType.ctIntersection, sharp, offsetPolygons(source, amount * .96, 2, CL.JoinType.jtRound)); if (inside.length && shapeOf(inside) === shapeOf(sharp)) sharp = inside; }
+    // Mẩu đầu mũi (cựa M, K) đứt ra khi thu: bỏ hẳn, mũi ngắn lại; chỉ nối lại mẩu đủ lớn (chấm râu, thanh ngang).
+    const lone = keepThin(sharp, source, amount, stemRatio), crumbs = keepBits ? lone : lone.filter(p => !(CL.Clipper.Orientation(p) && Math.abs(CL.Clipper.Area(p)) < .15 * (newStem * 16) ** 2));
+    const whole = crumbs.length ? crumbs : lone, spiked = reconnect(whole, source, amount);
+    // Hai cạnh của mũi nhọn thu vào cắt chéo nhau, để lại vệt mảnh lơ lửng ngoài mũi: giữ phần nằm gần khối nét thật (dày ≥ 0,16 nét thân).
+    const swell = (paths, by) => { const o = new CL.ClipperOffset(2, 4), out = new CL.Paths(); if (paths.length) { o.AddPaths(paths, CL.JoinType.jtRound, CL.EndType.etClosedPolygon); o.Execute(out, by); } return out; };
+    const near = newStem && !keepBits ? clip(CL.ClipType.ctIntersection, spiked, swell(swell(spiked, -.08 * newStem * 16), .16 * newStem * 16)) : spiked;
+    const trimmed = islands(near.length && [shapeOf(spiked), before].includes(shapeOf(islands(near))) ? near : spiked);
     trimmed.cut = cut;
-    if (shapeOf(trimmed) === before) return trimmed.cut ? mark(toPath(trimmed, amount)) : toPath(trimmed, amount);
+    if (shapeOf(trimmed) === before) return Object.assign(trimmed.cut ? mark(toPath(trimmed, amount)) : toPath(trimmed, amount), { patched: spiked !== whole });
     const low = offsetPolygons(source, amount, 2);
     if (shapeOf(low) === before) {
       const pointed = repoint(low, source, amount);
@@ -439,7 +659,7 @@ function markShifter(source, amount, upm) {
   if (!(next > 0)) return null;
   const f = s => Math.min(20 + .27 * s, .75 * s);
   const ratio = f(next) / f(stem);
-  return (glyph, chars) => {
+  return Object.assign((glyph, chars) => {
     // Chỉ đo và chỉnh riêng chữ Việt cần kiểm (các chữ có dấu khác dùng mức chung, tránh chậm với font nhiều glyph).
     // Nặng là chấm đặc, không thu mảnh như nét: giữ cỡ (Tạo dấu tiếng Việt đã giữ nặng ≥ 0.9 nét thân).
     if (!chars.some(char => checkSet.has(char))) return { shift: amount * .27 };
@@ -463,7 +683,7 @@ function markShifter(source, amount, upm) {
       [a, ta, b, tb] = [b, tb, c, measure(build(c))];
     }
     return Number.isFinite(tb) ? { shift: b, restore: area } : { shift: thickness * (ratio - 1) / 2 * upm / 1000 };
-  };
+  }, { ratio });
 }
 // Phóng từng dấu (contour nằm hẳn trên đỉnh hoặc dưới chân chữ gốc) quanh tâm của nó về lại chiều cao trước khi thu nét;
 // dấu dẹt rộng (ngã, trăng) không rộng hơn bản gốc.
@@ -510,10 +730,10 @@ export async function familyFeasibility(record, { baseWeight } = {}, onProgress 
     await new Promise(resolve => setTimeout(resolve, 0));
     const amount = (target.offset - base.offset) * upm / 1000;
     const stemRatio = sourceStem ? Math.max(.05, (sourceStem + 2 * amount) / sourceStem) : 1;
-    const broken = [], cut = [];
+    const broken = [], cut = [], amountOf = amountsFor(source, amount, stemRatio, sourceStem ? sourceStem + 2 * amount : 0, capHeight);
     for (const [char, glyph] of letters) {
       try {
-        const path = reweigh(glyph.path, amount, stemRatio, sourceStem ? sourceStem + 2 * amount : 0, capHeight);
+        const path = reweigh(glyph.path, amountOf([char]), stemRatio, sourceStem ? sourceStem + 2 * amount : 0, capHeight);
         if (path.compromised) cut.push(char);
         else if (topology(glyph.path) !== topology(path)) broken.push(char);
       } catch { broken.push(char); }
@@ -554,12 +774,13 @@ export async function createFontFamily(record, chosen, text, onResult, options =
     const codes = codePointsByGlyph.get(i);
     if (codes?.length) indexChars.set(i, String.fromCodePoint(codes[0]));
   }
-  const kerning = Object.entries(source.kerningPairs ?? {}).flatMap(([key, value]) => {
-    const [a,b] = key.split(',').map(Number);
+  let sourcePairs = []; try { sourcePairs = fontKernPairs(original); } catch { /* bảng lạ: dùng cặp opentype.js đọc được */ }
+  const kerning = (sourcePairs.length ? sourcePairs : Object.entries(source.kerningPairs ?? {}).map(([key, value]) => [...key.split(',').map(Number), value])).flatMap(([a, b, value]) => {
     return indexChars.has(a) && indexChars.has(b) ? [[indexChars.get(a),indexChars.get(b),value]] : [];
   });
   const targets = missingFamilyStyles(chosen, options.existingStyles || []).map(style => familyStyles.find(item => item.style === style));
   if (targets.some(item => !item)) throw new Error('Kiểu family không hợp lệ.');
+  let sourceMeasure;
   for (const target of targets) {
     const { style, weight, italic } = target;
     try {
@@ -576,20 +797,28 @@ export async function createFontFamily(record, chosen, text, onResult, options =
     const glyphs = [];
     let ascent = source.ascender, descent = source.descender;
     // Lượt 1: làm đậm/mảnh từng glyph ở dạng đứng và kiểm lòng chữ.
+    const amountOf = amountsFor(source, amount, stemRatio, sourceStem ? sourceStem + 2 * amount : 0, capHeight);
+    const bodyWeigh = (body, own = amount, horned = false) => (horned && thinHorned(body, own, stemRatio, sourceStem ? sourceStem + 2 * amount : 0, capHeight)) || reweigh(body, own, stemRatio, sourceStem ? sourceStem + 2 * amount : 0, capHeight, horned);   // chữ có râu: không gọt mẩu nhỏ, kẻo mất râu
     const upright = [], welded = new Set(), compromisedChars = new Set();
     for (let i = 0; i < source.glyphs.length; i++) {
       const old = source.glyphs.get(i);
       const originalPath = old.path ?? new opentype.Path();
       const chars = (codePointsByGlyph.get(i) || []).map(code => String.fromCodePoint(code));
       const required = chars.some(char => checkSet.has(char));
-      let path = originalPath, advance = old.advanceWidth ?? upm / 2;
+      let path = originalPath, advance = old.advanceWidth ?? upm / 2, local = false;
       if (amount && originalPath.commands?.length) {
         try {
-          path = reweigh(originalPath, amount, stemRatio, sourceStem ? sourceStem + 2 * amount : 0, capHeight); advance += amount * 2;
+          const own = amountOf(chars);
+          // Dấu câu, ký hiệu kiểu mảnh: thu theo bề dày tại chỗ, tối đa bằng độ thu nét thân.
+          const sign = amount < 0 && chars.length && !chars.some(char => /[\p{L}\p{N}]/u.test(char)) ? thinLocally(originalPath, stemRatio, -amount * 2, amount) : null;
+          path = sign || bodyWeigh(originalPath, own, chars.some(char => /^[ơưƠƯ]$/.test(char))); let used = sign ? amount : own; local = !!sign;
+          // Ký hiệu (/ % & …) thu theo độ riêng không được thì thử nhẹ dần, thay vì giữ nguyên nét đậm của bản gốc.
+          if (!sign && !chars.some(char => /[\p{L}\p{N}]/u.test(char))) for (const next of [amount, amount * .7, amount * .45]) { if (topology(originalPath) === topology(path)) break; path = bodyWeigh(originalPath, next); used = next; }
+          advance += used * 2;
           if (path.compromised && required && chars.some(char => /[\p{L}\p{N}]/u.test(char) && !isAccented(char))) chars.forEach(char => compromisedChars.add(char));
         }
         catch (error) { if (required && !chars.some(isAccented) && chars.some(char => /[\p{L}\p{N}]/u.test(char))) throw error; keptOriginal.push(i); if (required) chars.forEach(char => keptChars.add(char)); }   // ký hiệu phụ quá mảnh: giữ nét gốc
-        if (path !== originalPath && topology(originalPath) !== topology(path)) {
+        if (path !== originalPath && !local && topology(originalPath) !== topology(path)) {
           // Chữ có dấu (Ấ, Õ...): nới nét làm dấu dính nhau/dính thân. Không bỏ cả kiểu: ghép lại ở lượt 2 từ
           // thân chữ và dấu đã làm đậm riêng, đặt dấu theo chuẩn đo như Tạo dấu tiếng Việt.
           // (glyph dùng chung cho cả chữ không dấu, như A và Á cùng một hình, vẫn phải giữ lòng chữ như chữ thường)
@@ -605,22 +834,28 @@ export async function createFontFamily(record, chosen, text, onResult, options =
       let light;
       if (amount && originalPath.commands?.length && chars.some(isAccented)) {
         try {
-          const mark = markShift ? markShift(old, chars) : { shift: amount * .27 };
-          light = reweigh(originalPath, mark.shift);
-          if (mark.restore) light = restoreMarks(light, mark.shift, mark.restore);
+          // Kiểu mảnh: mọi dấu thu cùng một tỷ lệ theo bề dày tại chỗ, để ngã của õ ẽ ũ mảnh như nhau.
+          const slim = amount < 0 && markShift && chars.some(char => checkSet.has(char)) ? thinLocally(originalPath, markShift.ratio, -amount) : null;
+          if (slim) light = slim;
+          else {
+            const mark = markShift ? markShift(old, chars) : { shift: amount * .27 };
+            light = reweigh(originalPath, mark.shift);
+            if (mark.restore) light = restoreMarks(light, mark.shift, mark.restore);
+          }
         } catch { light = originalPath; }
         if (!chars.every(char => /^[ơưƠƯ]$/.test(char))) welded.add(i);
       }
-      upright.push({ path, light, advance, original: originalPath });
+      upright.push({ path, light, advance, original: originalPath, amount: amountOf(chars), horned: chars.some(char => char.normalize('NFD').includes('\u031b')) });
       if (i % 40 === 0) await new Promise(resolve => setTimeout(resolve, 0));
     }
     // Chuẩn kiểu mảnh: thu mảnh tới mức này mà góc hẹp của chữ cái/số phải cắt bớt mới không thủng nét thì font không
     // đạt kiểu này (nét không còn đều như bản gốc). Không tạo kiểu này; family không cần đủ mọi độ đậm.
     if (compromisedChars.size) throw new Error('Không đạt chuẩn ' + style + ': thu mảnh tới mức này thì góc hẹp của ' + [...compromisedChars].slice(0, 12).join(' ')
       + ' phải dời điểm nối quá xa hoặc cắt bớt mới không thủng nét, dáng chữ không còn như bản gốc. Font này không làm được kiểu ' + style + ', bỏ qua kiểu này');
+    const plainHorn = new Map(); upright.forEach((entry, i) => { for (const code of codePointsByGlyph.get(i) || []) if ('ơưƠƯ'.includes(String.fromCodePoint(code))) plainHorn.set(String.fromCodePoint(code), entry); });
+    if (amount < 0) upright.forEach((entry, i) => { const char = (codePointsByGlyph.get(i) || []).map(code => String.fromCodePoint(code)).find(c => c.normalize('NFD').length > 2 && c.normalize('NFD').includes('\u031b')); if (char) entry.hornRoot = plainHorn.get((char.normalize('NFD')[0] + '\u031b').normalize('NFC')); });
     // Lượt 2: ghép lại chữ có dấu bị dính từ thân và dấu đã làm đậm (thang 1000, trục y lên như trình sửa).
-    const bodyWeigh = body => reweigh(body, amount, stemRatio, sourceStem ? sourceStem + 2 * amount : 0, capHeight);
-    const recomposed = welded.size ? recomposeWelded(upright, welded, codePointsByGlyph, upm, bodyWeigh, capHeight, mark => reweigh(mark, amount * .27)) : new Map();
+    const recomposed = welded.size ? recomposeWelded(upright, welded, codePointsByGlyph, upm, bodyWeigh, capHeight, (mark, share = 1) => reweigh(mark, amount * .27 * share)) : new Map();
     for (const i of welded) if (!recomposed.has(i)) throw new Error('Không ghép lại được ' + (codePointsByGlyph.get(i) || []).map(code => String.fromCodePoint(code)).join('/') + ' sau khi đổi độ đậm. Giữ bản gốc; cần thiết kế lại mức đậm này.');
     // Tự đối chiếu quy tắc skill trên kiểu vừa sinh (dạng đứng, thang 1000): mọi chữ đều do Xưởng biến đổi nên chấm hết.
     const auditMap = new Map();
@@ -658,8 +893,13 @@ export async function createFontFamily(record, chosen, text, onResult, options =
     const output = svg2ttf(parts.join(''), { familyname: family, subfamilyname: style,
       fullname: family + ' ' + style, copyright: source.getEnglishName('copyright') || '', ts: 0 });
     let bytes = new Uint8Array(output.buffer);
-    if (kerning.length) bytes = addKerning(bytes, kerning);
-    bytes = applyStyleMetadata(bytes, { weight, italic, angle });
+    // Kiểu mới có bề rộng nét khác bản gốc: giãn thêm các cặp chồng nét (đo trên hình mới), giữ kerning gốc cho các cặp khác.
+    const scale = 1000 / upm, shapes = glyphs.flatMap(glyph => glyph.unicodes.map(code => ({ char: String.fromCodePoint(code), d: glyph.path.commands.length ? toD(glyph.path, upm) : '', advance: glyph.advanceWidth * scale })));
+    const styleKerning = mergeKerning(kerning, collisionKerning(shapes, kerning.map(([l, r, v]) => [l, r, v * scale])).map(([l, r, v]) => [l, r, Math.round(v / scale)]));
+    if (styleKerning.length) bytes = addKerning(bytes, styleKerning);
+    // Thông số dòng lấy theo font gốc cho mọi kiểu (đổi kiểu không nhảy dòng); vùng Win tự nới ôm hết dấu của từng kiểu.
+    const legal = Object.fromEntries(['copyright', 'trademark', 'manufacturer', 'designer', 'license', 'licenseURL'].map(name => [name, source.getEnglishName(name)]));
+    bytes = finishFont(applyStyleMetadata(bytes, { weight, italic, angle }), { family, style, weight, italic, angle, ascent: source.ascender, descent: source.descender, fsType: source.tables.os2?.fsType, legal, kerning: styleKerning });
     // Verify the exported bytes before handing them to storage or preview.
     const checked = opentype.parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
     const outputCheck = familyPreflight(checked);
@@ -673,8 +913,10 @@ export async function createFontFamily(record, chosen, text, onResult, options =
       }
       if (index && point >= 32 && checkSet.has(String.fromCodePoint(point)) && source.glyphs.get(index).path.commands.length && !checked.charToGlyph(String.fromCodePoint(point)).path.commands.length) throw new Error('Bản xuất làm rỗng glyph ' + String.fromCodePoint(point));
     }
+    // Cổng duyệt nét so với kiểu gốc: đo trên file cuối. Kiểu nghiêng đo được như kiểu đứng (cùng độ nghiêng cho mọi nét).
+    const evenness = compareStyle(sourceMeasure ??= measureStyle(source), checked);
     await onResult({ name: family + ' ' + style, family, filename: family + '-' + style.replace(/ /g, '') + '.ttf',
-      blob: new Blob([bytes], { type: 'font/ttf' }), style, weight, italic, draft: true, quality: { coverage: outputCheck.coverage.counts, checkedAt: new Date().toISOString(), optical: 'not-tested', method: 'outline-offset', oblique: italic, keptOriginal: keptOriginal.length, recomposed: recomposed.size, audit }, isSource: false, text });
+      blob: new Blob([bytes], { type: 'font/ttf' }), style, weight, italic, draft: true, quality: { coverage: outputCheck.coverage.counts, checkedAt: new Date().toISOString(), optical: 'not-tested', method: 'outline-offset', oblique: italic, evenness: evenness.problems, keptOriginal: keptOriginal.length, recomposed: recomposed.size, audit }, isSource: false, text });
     } catch (error) {
       if (!options.onError) throw error;
       await options.onError(style, error);
