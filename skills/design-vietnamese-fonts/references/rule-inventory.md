@@ -78,7 +78,18 @@ Soát lần cuối: 25/11/2026. Mỗi dòng: quy tắc, nơi Xưởng thực hi�
 - **Hòa hợp cho dấu hỏi, ngã:** đã dày mỏng theo trục nét của font (27/11/2026); chưa gắn đầu nét giọt nước/mũi vát như râu.
 - **Chữ viết nối nét** (u, o có nét nối chìa lên phải): râu dựng vẫn bám vào nét nối; cần ảnh mẫu ư/ơ.
 - **Cặp râu Ư Ơ hoa:** không chấm (font chuẩn không thống nhất).
-- **Thu nét theo tỷ lệ độ dày tại chỗ** (Light/Thin thật cho font hẹp): chưa có (SKILL.md Tạo family).
 - **Va chạm dấu với chữ trước/sau** (design-rules mục 2): chỉ báo, chưa tự sửa.
 - **Mở font từ Bộ sưu tập** tự ghép chữ có dấu nhưng không chạy bảng quy tắc; bấm Tạo dấu tiếng Việt hoặc Hoàn thiện để sửa.
 - Hướng dẫn, máy không chấm: xác định đầu vào, chọn đúng loại sửa, xem ở nhiều cỡ, thử cài font thật, báo kết quả, không tự nhận đạt chuẩn thương mại, bộ thử (`proof-corpus.md`).
+
+## Cổng phát hành (22/12/2026)
+
+| Quy tắc | Nơi thực hiện | Kiểm |
+| --- | --- | --- |
+| Mọi file xuất qua bộ đóng gói; bảng font đạt trên file cuối | release-gate lớp 1; `src/finish-font.js`, `site/release-check.js` | Tự sửa / Chặn; check:release |
+| Kiểu trong family đều nét, không mất gạch, râu, dấu | release-gate lớp 2; `site/style-evenness.js` | Chặn; check:release mục 6 |
+| Thu mảnh theo bề dày từng chữ, giữ nét ngang mảnh, râu tách riêng | release-gate lớp 2; `site/font-family.js` | Tự sửa; check:rules, check:family |
+| Dấu câu, ký hiệu mảnh theo chữ; ký tự đủ bộ phận; không lỗ kim | release-gate lớp 2; `site/style-evenness.js`, `thinLocally` | Chặn (thiếu bộ phận, lỗ kim: nhắc trong Xưởng) |
+| Đọc kerning gốc từ GPOS; giãn cặp chồng nét theo mức H–H, n–n của font | release-gate mục Kerning; `src/finish-font.js`, `site/collision-kerning.js` | Tự sửa; check:release mục 7, 8 |
+| OTS, HarfBuzz NFC = NFD, FontBakery universal | release-gate lớp 3; `scripts/release-check.py` | Chặn |
+| Tờ duyệt bằng mắt từng kiểu | release-gate lớp 4; `scripts/proof-font.cjs` | Hướng dẫn |

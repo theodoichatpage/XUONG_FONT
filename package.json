@@ -18,7 +18,9 @@
     "check:marks": "node scripts/check-vietnamese-marks.cjs",
     "audit:rules": "node scripts/audit-rules.cjs",
     "check:corners": "node scripts/check-sharp-corners.cjs && node scripts/check-sharp-reference.cjs",
-    "check:rules": "node scripts/check-rules.cjs"
+    "check:rules": "node scripts/check-rules.cjs",
+    "check:release": "node scripts/check-release.cjs",
+    "release": "node scripts/release-font.cjs"
   },
   "dependencies": {
     "clipper-lib": "^6.4.2",

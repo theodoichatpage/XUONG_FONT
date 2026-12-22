@@ -5,6 +5,17 @@ import { familyPreflight } from './family-validation.js';
 import { withXuongPrefix } from './font-rename.js';
 import { charset } from './vietnamese.js';
 import { ask } from './ask.js';
+import { assessFont } from './font-quality.js';
+import { compareStyle } from './style-evenness.js';
+import { releaseBlockers } from './release-check.js';
+import { finishFont, parseSfnt, readNames, FINISH_MARK } from '../src/finish-font.js';
+// Font Xưởng xuất từ trước khi có bộ đóng gói (22/12/2026): đóng gói lại khi tải, giữ nguyên hình chữ. File font khác trả null.
+const xuongNames = buffer => { try { return readNames(parseSfnt(buffer).get('name')); } catch { return {}; } };
+const madeByXuong = buffer => { const names = xuongNames(buffer); return /draw-your-font|Fontello/i.test(names[10] || '') || (names[5] || '').includes(FINISH_MARK); };
+function repack(buffer) {
+  if (!madeByXuong(buffer) || (xuongNames(buffer)[5] || '').includes(FINISH_MARK)) return null;
+  try { return finishFont(buffer); } catch { return null; }
+}
 // Store the original font files so downloads preserve the imported bytes.
 let database;
 
@@ -211,6 +222,44 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
     next.click(); next.focus();
   });
 
+  // Cổng phát hành: font Xưởng làm còn lỗi thì hỏi trước khi tải, nói rõ lỗi gì; tải tiếp thì tên file mang chữ NHÁP.
+  // Mỗi link chỉ chạy một lượt kiểm một lúc và tải bằng link tạm riêng, không đụng href của link đang hiện.
+  // Đọc riêng một file Thin không biết gạch đ có mất hay không: phải đặt cạnh Regular cùng họ trong Bộ sưu tập.
+  async function againstRegular(record, file) {
+    if (record.quality) return [];   // vừa tạo family: đã so với đúng font gốc lúc dựng, kết quả nằm trong quality.evenness
+    const read = async blob => opentype.parse(await blob.arrayBuffer());
+    const about = font => { const n = font.names.windows || font.names, first = key => Object.values(n[key] || {})[0] || ''; return { family: (first('preferredFamily') || first('fontFamily')).normalize('NFC').toLocaleLowerCase('vi'), weight: font.tables.os2?.usWeightClass, italic: !!font.tables.post?.italicAngle || !!((font.tables.os2?.fsSelection || 0) & 1) }; };
+    const styled = await read(file), own = about(styled);
+    if (own.weight === 400 && !own.italic) return [];
+    for (const other of [...records].reverse()) {
+      if (other.id === record.id) continue;
+      let font; try { font = await read(other.blob); } catch { continue; }
+      const its = about(font);
+      if (its.family === own.family && its.weight === 400 && !its.italic) return compareStyle(font, styled).problems.map(p => p.chars + ': ' + p.message);
+    }
+    status.textContent = 'Chưa so được nét với kiểu Regular: Bộ sưu tập không có Regular cùng họ với “' + record.name + '”.';
+    return [];
+  }
+  function gateDownload(link, record) {
+    let checking = false;
+    link.onclick = async event => {
+      event.preventDefault();
+      if (checking) return;
+      checking = true;
+      try {
+        let blockers = [], file = record.blob;
+        try {
+          const buffer = await record.blob.arrayBuffer(), packed = repack(buffer);
+          if (packed) file = new Blob([packed], { type: 'font/ttf' });
+          if (madeByXuong(buffer) || record.draft || record.quality || record.fromImages) blockers = [...releaseBlockers(await assessFont({ ...record, blob: file })), ...await againstRegular(record, file)];
+        } catch (error) { blockers = ['Không đọc lại được file: ' + error.message]; }
+        if (blockers.length && !(await ask('“' + record.name + '” chưa đạt cổng phát hành, còn ' + blockers.length + ' lỗi:\n• ' + blockers.slice(0, 6).join('\n• ') + (blockers.length > 6 ? '\n• …' : '') + '\nTải bản nháp để thử?', { ok: 'Tải bản nháp' }))) return;
+        const url = URL.createObjectURL(file), temporary = document.createElement('a');
+        temporary.href = url; temporary.download = blockers.length ? record.filename.replace(/(\.\w+)?$/, ' - NHAP$1') : record.filename;
+        document.body.append(temporary); temporary.click(); temporary.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } finally { checking = false; }
+    };
+  }
   function clearPreview() {
     previewRevision++;
     if (objectURL) URL.revokeObjectURL(objectURL);
@@ -237,6 +286,7 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
     objectURL = URL.createObjectURL(record.blob);
     download.href = objectURL;
     download.download = record.filename;
+    gateDownload(download, record);
     try {
       const face = new FontFace('collection-preview-' + revision, await record.blob.arrayBuffer());
       await face.load();
@@ -715,7 +765,7 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
         else proof.title = 'Trình duyệt chưa xem thử được kiểu này. Bạn vẫn có thể tải font để kiểm tra.';
         proof.textContent = result.text;
         const link = document.createElement('a');
-        link.className = 'download'; link.href = url; link.download = result.filename; link.textContent = 'Tải ' + result.style;
+        link.className = 'download'; link.href = url; link.download = result.filename; link.textContent = 'Tải ' + result.style; gateDownload(link, result);
         // Regular already exists as the selected source. Save only new styles.
         let savedId = result.isSource ? sourceId : undefined;
         if (!result.isSource) {

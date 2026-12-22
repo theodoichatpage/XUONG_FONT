@@ -2,12 +2,15 @@ import opentype from 'opentype.js';
 import { glyphBounds } from './glyph-review.js';
 import { toneSamples } from './vietnamese.js';
 import svgpath from 'svgpath';
+import { addedByPacker, fontKernPairs } from '../src/finish-font.js';
 
 export async function importFontFile(record) {
-  const font = opentype.parse(await record.blob.arrayBuffer());
+  const buffer = await record.blob.arrayBuffer(), font = opentype.parse(buffer);
   if (font.tables.fvar) throw new Error('Hãy xuất một kiểu chữ tĩnh từ variable font rồi nhập lại.');
   const scale = 1000 / font.unitsPerEm;
   const glyphs = new Map();
+  // File đã qua bộ đóng gói của Xưởng: dấu rời (rộng 0) và khoảng trắng U+00A0 do bộ đóng gói thêm, không phải nét thiết kế.
+  const added = new Set(addedByPacker(font.getEnglishName('version') || ''));
   const indexChars = new Map();
   const aliases = new Map();
   for (const [code,index] of Object.entries(font.tables.cmap.glyphIndexMap)) {
@@ -20,20 +23,21 @@ export async function importFontFile(record) {
     for (const code of aliases.get(i) || []) {
       if (code < 32 || code > 0x10ffff || code >= 0xd800 && code <= 0xdfff) continue;
       const char = String.fromCodePoint(code);
+      if (added.has(code)) continue;
       glyphs.set(char, { char, d, advance: Math.round(glyph.advanceWidth * scale), source: 'Font gốc' });
       if (!indexChars.has(i)) indexChars.set(i, char);
     }
   }
   if (!glyphs.size) throw new Error('Font không có bảng mã Unicode đọc được.');
-  // Preserve legacy pair adjustments available from the parser.
-  const kerning = Object.entries(font.kerningPairs).flatMap(([pair, amount]) => {
-    const [a, b] = pair.split(',').map(Number);
+  // Kerning gốc: GPOS trước (font hiện đại chỉ còn GPOS), rồi mới tới bảng kern cũ.
+  const pairs = /^OTTO|^\0\x01\0\0|^true/.test(String.fromCharCode(...new Uint8Array(buffer, 0, 4))) ? fontKernPairs(buffer) : [];
+  const kerning = (pairs.length ? pairs : Object.entries(font.kerningPairs).map(([pair, amount]) => [...pair.split(',').map(Number), amount])).flatMap(([a, b, amount]) => {
     return indexChars.has(a) && indexChars.has(b)
       ? [[indexChars.get(a), indexChars.get(b), Math.round(amount * scale)]] : [];
   });
   // File do Xưởng xuất (src/assemble.js ghi mô tả "Made with draw-your-font" vào bảng name): nét là của người dùng tự dựng.
   const madeByXuong = /draw-your-font/i.test(font.getEnglishName('description') || '');
-  return { glyphs, madeByXuong, styleMetrics: { familyName: record.family || font.getEnglishName('preferredFamily') || font.getEnglishName('fontFamily'), styleName: record.style || font.getEnglishName('fontSubfamily') || 'Regular', weight: font.tables.os2?.usWeightClass || 400, italic: !!(font.tables.os2?.fsSelection & 1), angle: Math.abs(font.tables.post?.italicAngle || 12) }, metrics: { ascent: Math.ceil(font.ascender * scale),
+  return { glyphs, madeByXuong, styleMetrics: { familyName: record.family || font.getEnglishName('preferredFamily') || font.getEnglishName('fontFamily'), fsType: font.tables.os2?.fsType, legal: Object.fromEntries(['copyright', 'trademark', 'manufacturer', 'designer', 'license', 'licenseURL'].map(name => [name, font.getEnglishName(name)])), styleName: record.style || font.getEnglishName('preferredSubfamily') || font.getEnglishName('fontSubfamily') || 'Regular', weight: font.tables.os2?.usWeightClass || 400, italic: !!(font.tables.os2?.fsSelection & 1), angle: Math.abs(font.tables.post?.italicAngle || 12) }, metrics: { ascent: Math.ceil(font.ascender * scale),
     descent: Math.floor(font.descender * scale), wordSpace: glyphs.get(' ')?.advance, kerning } };
 }
 

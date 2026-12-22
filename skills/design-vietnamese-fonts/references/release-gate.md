@@ -1,0 +1,65 @@
+# Cổng phát hành
+
+Người dùng 22/12/2026: nghề tạo font có tiêu chuẩn rất cao, cần bước kiểm duyệt tốt nhất. Font chỉ được gọi là "hoàn thiện" khi **đúng file cuối cùng** (sau khi đổi tên) qua đủ bốn lớp dưới đây. Soát độc lập bằng Codex trước khi phát hành.
+
+## Lớp 1. Đóng gói và bảng font (`src/finish-font.js`, `site/release-check.js`)
+
+Mọi đường xuất (trình sửa, Family, tạo kiểu từ font, tải lại font cũ của Xưởng) đi qua một bộ đóng gói. Bộ này không đổi hình chữ, độ rộng, kerning; chỉ viết lại các bảng:
+
+| Bảng | Quy tắc | Hỏng thì sao |
+| --- | --- | --- |
+| name | Bốn kiểu chuẩn ở ID 1, 2 (≤ 31 ký tự, dài thì viết tắt XLight, SemBd…); family đầy đủ ở ID 16, 17; tên PostScript không dấu ("Sử Việt" → "SuViet"); chỉ bản ghi Windows | Word gom sai kiểu, đổi font dự phòng ở chữ có dấu |
+| OS/2 | Khai báo vùng chữ Việt (U+1E00–1EFF) và bảng mã 1258; x-height, chiều cao hoa đo từ x, H; cờ Đậm chỉ cho 700 | Office coi như font không có tiếng Việt |
+| hhea, OS/2 | Ba bộ số dòng: typo = hhea, lineGap 0, bật USE_TYPO_METRICS; win ôm hết nét. Cả family dùng chung số dòng | Giãn dòng khác nhau giữa máy, dấu ấ Ẳ bị cắt |
+| GSUB ccmp | Chữ gõ rời (NFD, dán từ macOS) ghép về chữ dựng sẵn, đủ 132 chữ, mọi thứ tự gõ tương đương theo Unicode | Dấu lệch hoặc rơi sang font khác |
+| GPOS, GDEF | Kerning ở GPOS (giữ cả bảng kern cũ); 8 dấu rời độ rộng 0, có điểm neo | InDesign, trình duyệt mới bỏ qua kerning |
+| cmap | Có U+00A0 | Chữ dán từ Word rơi font |
+| .notdef, gasp, prep | Ô thiếu chữ nhìn thấy được; khử răng cưa mọi cỡ, bật dropout | |
+| fsType, bản quyền | Giữ nguyên quyền nhúng và ghi công của font nhập | Vi phạm giấy phép |
+
+`checkRelease` báo **fail** với font Xưởng đóng gói, chỉ **nhắc** với font của người khác. Kết quả nằm chung bảng kiểm font, nên trạng thái "Hoàn thiện" trong Family tự bị chặn. Bộ sưu tập hỏi trước khi tải font còn lỗi, nói rõ lỗi, và đặt đuôi `- NHAP` cho file nháp.
+
+## Lớp 2. Duyệt nét so với kiểu gốc (`site/style-evenness.js`)
+
+Chạy trong lúc tạo family, đo trên file cuối:
+
+- **Độ đều nét:** tỷ lệ nét dày/mảnh giữa các chữ không được lớn hơn bản gốc quá 15%.
+- **Không mất bộ phận:** gạch Đ đ, thanh ngang t f, râu ơ ư còn đủ mực.
+- **Dấu không tan, không dính thân:** đủ số dấu, mỗi dấu còn ít nhất 30% mực gốc.
+- **Dấu câu, ký hiệu mảnh theo chữ:** từng hàng cắt ngang phải đổi độ dày cùng tỷ lệ với nét thân; không có cục vá ở đầu nét, lỗ kim không được nở.
+- **Đủ bộ phận:** `?` `!` `i` `j` có chấm rời, `:` `;` `=` `“` `”` hai mảnh, `%` ba mảnh. Font viết tay có thể cố ý nối nên Xưởng chỉ nhắc; `npm run release` thì chặn.
+- **Lỗ kim, khe hẹp trong nét** do dò ảnh: nhắc.
+
+Tải một kiểu từ Bộ sưu tập thì cổng tìm Regular cùng họ để so. Không có Regular thì báo là chưa so được, không coi là đạt.
+
+Kiểu không đạt vẫn lưu làm bản nháp kèm lý do; family không cần đủ mọi độ đậm.
+
+**Thu mảnh theo tỷ lệ tại chỗ** (`amountsFor`, `keepThin`, `thinHorned` trong `site/font-family.js`): mỗi chữ thu theo bề dày nét của chính nó; nét ngang mảnh thu theo bề dày của nó rồi nối dọc trục; râu ơ ư tách riêng, thu nhẹ như dấu. Dấu câu, ký hiệu và dấu thanh thu theo bề dày tại từng điểm (`thinLocally`): nét thuôn giữ được mũi nhọn, ngã của õ ẽ ũ mảnh như nhau. Thu cùng một độ cho mọi nét (cách cũ) làm Thin của Sử Việt Kiêu Hùng lệch nét 1,31 lần, mất gạch đ, hỏi của Ở như sợi tóc.
+
+## Kerning
+
+- Đọc kerning gốc từ GPOS trước, bảng `kern` sau (`fontKernPairs`): phần lớn font hiện đại chỉ còn GPOS, đọc mỗi bảng `kern` là mất hết kerning khi Việt hóa.
+- **Chống dính** (`site/collision-kerning.js`): cặp chữ chồng nét (Ế–T của "TẾT") thì giãn riêng cặp đó; mức chạm cho phép lấy từ H–H, n–n của chính font. Chỉ giãn, không siết. Font viết nối nét và font của nhà thiết kế khác thì không áp dụng lúc Việt hóa.
+
+## Lớp 3. Công cụ chuẩn nghề
+
+```
+npm run release -- <thư mục nguồn> <thư mục ra> --base <Regular.ttf> --version 1.100 --legal legal.json [--allow-missing "&@"]
+uv run --python 3.12 --with "fontbakery[googlefonts]" --with opentype-sanitizer --with uharfbuzz scripts/release-check.py <thư mục ra>
+```
+
+OTS là bộ lọc font của Chrome và Firefox; HarfBuzz dàn chữ như trình duyệt, Android; FontBakery universal kiểm cả family cùng lúc. Lỗi được bỏ qua phải ghi lý do trong `ALLOW`. `npm run release` còn đòi đủ số, dấu câu và & @ # % ₫ $; thiếu ký tự nào phải ghi rõ bằng `--allow-missing`. File không đạt nằm trong thư mục `NHAP`, không lẫn vào gói giao.
+
+## Lớp 4. Tờ duyệt bằng mắt (`scripts/proof-font.cjs`)
+
+Xem từng kiểu, không suy từ Regular: 144 chữ Việt hoa thường, số và dấu câu (chữ thiếu hiện bằng font khác nên lộ ngay), chuỗi dễ va dấu, hai dòng sát nhau, thang cỡ 12–48. Câu hỏi khi xem: có chữ nào đọc thành chữ khác không (đ/d, t/l, ơ/o)? Có chữ nào đậm nhạt khác hẳn chữ bên cạnh? Dấu có cùng một độ đậm? Phát hiện bằng mắt thì viết thành phép kiểm ở lớp 1 hoặc 2, đừng chỉ sửa chữ đó.
+
+## Chưa làm được
+
+- Chưa có hinting cho cỡ nhỏ trên màn hình thường (chỉ bật khử răng cưa).
+- Font nhập để Việt hóa vẫn mất tính năng OpenType gốc (liga, ss01) vì Xưởng dựng lại file.
+- Chưa thử tự động trong Word, Adobe; cần cài và xem tay trước khi bán.
+
+## Nguồn
+
+[Google Fonts: vertical metrics](https://googlefonts.github.io/gf-guide/metrics.html), [diacritics](https://googlefonts.github.io/gf-guide/diacritics.html), [QA](https://googlefonts.github.io/gf-guide/qa.html), [Glyphs: Vietnamese double accents](https://glyphsapp.com/learn/localize-your-font-vietnamese-double-accents), [Microsoft OS/2](https://learn.microsoft.com/en-us/typography/opentype/spec/os2), kiểm bằng FontBakery universal.
