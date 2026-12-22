@@ -1,5 +1,6 @@
 import { familyWeights, familyStyles, identifyFamilyStyle } from './family-styles.js';
-import { createFontFamily, familyFeasibility } from './font-family.js';
+import { createFontFamily, familyFeasibility, balanceFontFile } from './font-family.js';
+import { stemReport, stemMessage } from './stem-balance.js';
 import opentype from 'opentype.js';
 import { familyPreflight } from './family-validation.js';
 import { withXuongPrefix } from './font-rename.js';
@@ -243,6 +244,8 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
     status.textContent = 'Chưa so được nét với kiểu Regular: Bộ sưu tập không có Regular cùng họ với “' + record.name + '”.';
     return [];
   }
+  // Nét lệch chuẩn H, n so với chuẩn tuyệt đối: Regular lệch thì cả family lệch theo, so với Regular không thấy được.
+  function stemBlockers(buffer) { try { const message = stemMessage(stemReport(opentype.parse(buffer))); return message ? [message + ' Bấm Tạo family trọn bộ để Xưởng cân cả family.'] : []; } catch { return []; } }
   function gateDownload(link, record) {
     let checking = false;
     link.onclick = async event => {
@@ -254,7 +257,7 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
         try {
           const buffer = await record.blob.arrayBuffer(), packed = repack(buffer);
           if (packed) file = new Blob([packed], { type: 'font/ttf' });
-          if (madeByXuong(buffer) || record.draft || record.quality || record.fromImages) blockers = [...releaseBlockers(await assessFont({ ...record, blob: file })), ...await againstRegular(record, file)];
+          if (madeByXuong(buffer) || record.draft || record.quality || record.fromImages) blockers = [...releaseBlockers(await assessFont({ ...record, blob: file })), ...await againstRegular(record, file), ...stemBlockers(await file.arrayBuffer())];
         } catch (error) { blockers = ['Không đọc lại được file: ' + error.message]; }
         if (blockers.length && !(await ask('“' + record.name + '” chưa đạt cổng phát hành, còn ' + blockers.length + ' lỗi:\n• ' + blockers.slice(0, 6).join('\n• ') + (blockers.length > 6 ? '\n• …' : '') + '\nTải bản nháp để thử?', { ok: 'Tải bản nháp' }))) return;
         const url = URL.createObjectURL(file), temporary = document.createElement('a');
@@ -547,7 +550,7 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
     if (!record) return;
     let result;
     if (editingRecord && record.name === editingRecord.name.slice(0, 40)) {
-      const updated = { ...editingRecord, ...record, digest: await fontDigest(record.blob) };
+      const updated = { ...editingRecord, ...record, unbalanced: undefined, digest: await fontDigest(record.blob) };
       await accessFonts('readwrite', store => store.put(updated));
       editingRecord = updated;
       result = { id: updated.id, duplicate: false };
@@ -557,7 +560,7 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
       const all = await accessFonts('readonly', store => store.getAll());
       const same = all.filter(item => item.name === record.name).sort((a, b) => Number(b.id) - Number(a.id))[0];
       if (same) {
-        const updated = { ...same, ...record, id: same.id, digest: await fontDigest(record.blob) };
+        const updated = { ...same, ...record, unbalanced: undefined, id: same.id, digest: await fontDigest(record.blob) };
         await accessFonts('readwrite', store => store.put(updated));
         editingRecord = updated;
         result = { id: same.id, duplicate: false, replaced: true };
@@ -627,6 +630,7 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
       const taken = made && (await accessFonts('readonly', store => store.getAll())).some(item => item.name === made.name), note = $('status');
       if (made && !taken) { const { id } = await addFont(made); await refresh(id); }
       if (note) note.textContent += !made ? ' Chưa lưu vào Bộ sưu tập: bấm Lưu font đang làm.' : taken ? ' Bộ sưu tập đã có ' + made.name + ' nên chưa lưu đè; muốn thay thì bấm Lưu font đang làm.' : ' Đã lưu ' + made.name + ' vào Bộ sưu tập; xem ưng thì sang đó bấm Tạo family trọn bộ.';
+      if (made && note) { const uneven = stemMessage(stemReport(opentype.parse(await made.blob.arrayBuffer()))); if (uneven) note.textContent += ' ' + uneven + ' Bấm Tạo family trọn bộ thì Xưởng tự cân nét cả family.'; }
     });
   });
 
@@ -703,6 +707,7 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
     if (familyRunning) return;
     picker.querySelectorAll('input').forEach(input => { input.checked = !input.dataset.occupied && !input.dataset.infeasible && condition(input); }); updateFamilyCount();
   });
+  const showUnbalance = () => { $('family-unbalance').hidden = !groups.find(group => group.members.some(item => item.id === familyRecord?.id))?.members.some(item => item.unbalanced); };
   async function openFamily() {
     if (working || familyRunning) return;
     familyRecord = records.find(record => record.id === selectedId);
@@ -721,12 +726,53 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
       input.parentElement.title = input.disabled ? 'Đã có: giữ nguyên file và bản sửa hiện tại.' : 'Sinh bản nháp cần duyệt';
     });
     updateFamilyCount();
+    showUnbalance();
     familyDialog.hidden = false;
     const checked = checkFeasibility();
     $('family-title').focus();
     familyDialog.scrollIntoView({ block: 'start', behavior: 'smooth' });
     return checked;
   }
+  // Tự cân nét cả family trong một lần (người dùng 22/12/2026: sửa là sửa toàn bộ family, tự động tối đa): kiểu Xưởng đã có
+  // trong Bộ sưu tập được cân tại chỗ (giữ bản trước để hoàn tác), font gốc của nhà thiết kế thì giữ nguyên và thêm bản đã
+  // cân, kiểu sắp sinh được cân lúc dựng. Chữ sửa tay không đổi, chỉ báo. Trả về { balance: kiểu sắp sinh có cân không, note }.
+  async function evenFamily(record, say) {
+    // Nhận kiểu do Xưởng làm theo dấu trong file, không chỉ theo tên: nạp lại từ máy thì mục mang tên file, không có tiền tố.
+    const members = [], own = new Set();
+    for (const item of groups.find(group => group.members.some(v => v.id === record.id))?.members || []) { if (isVietnamized(item) || madeByXuong(await item.blob.arrayBuffer())) own.add(item.id); if (own.has(item.id) || item.id === record.id) members.push(item); }
+    const report = async item => stemReport(opentype.parse(await item.blob.arrayBuffer()));
+    say('Đang đo độ đều nét của ' + members.length + ' kiểu đã có…');
+    const base = await report(record); if (!base.applies) return { balance: false, note: '' };
+    let uneven = 0;
+    for (const item of members) { try { const r = await report(item); if (r.applies && r.needs && !item.unbalanced) uneven++; } catch { /* file lạ: để nguyên */ } await new Promise(done => setTimeout(done, 0)); }
+    if (!uneven) return { balance: !!record.unbalanced || !base.off.length, note: '' };
+    const made = [], failed = [];
+    for (const item of members) {
+      const style = identifyFamilyStyle(item), known = familyStyles.find(v => v.style === style); if (!known || item.unbalanced) continue;
+      say('Đang cân nét ' + style + '…'); await new Promise(done => setTimeout(done, 0));
+      try { made.push({ item, style, blob: await balanceFontFile(item.blob, { family: item.family || record.family, style, weight: known.weight, italic: known.italic, locked: item.manualChars || [] }) }); } catch (error) { failed.push(style + ' (' + error.message + ')'); }
+    }
+    for (const { item, style, blob } of made) {
+      if (own.has(item.id)) { const { quality, ...kept } = item, digest = await fontDigest(blob); await accessFonts('readwrite', store => store.put({ ...kept, blob, digest, unbalanced: { blob: item.blob, digest: item.digest } })); }
+      else { const { id, digest, ...copy } = item; const added = await addFont(await withXuongPrefix({ ...copy, blob, family: item.family || record.family, generatedFrom: id, draft: true })); if (added?.kept) failed.push(style + ' (Bộ sưu tập đã có bản cùng tên, không ghi đè)'); }
+    }
+    // Hình trước và sau của kiểu gốc, mảnh nhất, đậm nhất: việc tự làm thì phải cho thấy ngay.
+    const order = made.filter(v => !v.style.endsWith('Italic')).sort((a, b) => familyStyles.findIndex(v => v.style === a.style) - familyStyles.findIndex(v => v.style === b.style)), proof = document.createElement('div');
+    proof.className = 'even-proof'; for (const text of ['', 'Trước khi cân nét', 'Sau khi cân nét']) { const head = document.createElement('b'); head.textContent = text; proof.append(head); }
+    for (const v of new Set([order[0], order.find(v => v.item.id === record.id), order.at(-1)].filter(Boolean))) { const label = document.createElement('b'); label.textContent = v.style; proof.append(label);
+      for (const blob of [v.item.blob, v.blob]) { const cell = document.createElement('span'); cell.textContent = 'ĐDOƠUƯERQYVWN Quê hương Ý Yên'; try { const face = new FontFace('even-' + crypto.randomUUID(), await blob.arrayBuffer()); await face.load(); document.fonts.add(face); familyAssets.push({ face, url: '' }); cell.style.fontFamily = face.family; } catch { cell.textContent = 'Chưa xem thử được'; } proof.append(cell); } }
+    if (order.length) $('family-results').append(proof);
+    const hand = [...new Set(made.flatMap(v => v.item.manualChars || []))];
+    return { balance: made.length > 0, note: (made.length ? ' Đã tự cân nét, canh hàng ' + made.length + ' kiểu đã có (lệch: ' + base.off.join(' ') + ').' : '') + (hand.length ? ' Chữ sửa tay giữ nguyên: ' + hand.slice(0, 20).join(' ') + (hand.length > 20 ? ' …' : '') + '.' : '') + (failed.length ? ' Chưa cân được: ' + failed.join('; ') + '.' : '') };
+  }
+  $('family-unbalance').addEventListener('click', async () => {
+    if (familyRunning || working || !familyRecord) return;
+    const group = groups.find(group => group.members.some(v => v.id === familyRecord.id)), members = (group?.members || []).filter(item => item.unbalanced);
+    if (!members.length || !(await ask('Trả ' + members.length + ' kiểu về nét trước khi cân? Kiểu sinh ra sau khi cân vẫn giữ nét đã cân; muốn đổi thì xóa rồi tạo lại.', { ok: 'Hoàn tác cân nét' }))) return;
+    for (const { unbalanced, ...item } of members) await accessFonts('readwrite', store => store.put({ ...item, ...unbalanced }));
+    await refresh(familyRecord.id); familyRecord = { ...records.find(item => item.id === familyRecord.id), family: familyRecord.family };
+    $('family-unbalance').hidden = true; $('family-status').textContent = 'Đã trả ' + members.length + ' kiểu về nét trước khi cân.';
+  });
   $('collection-family-open').addEventListener('click', openFamily);
   // Một nút: kiểm kiểu nào font gốc làm được, chọn hết kiểu chưa có (đứng và nghiêng) rồi tạo luôn.
   $('collection-family-all').addEventListener('click', async () => {
@@ -746,7 +792,6 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
     if (familyRunning || !familyRecord) return;
     if (familyRecord.italic || identifyFamilyStyle(familyRecord).endsWith(' Italic')) { $('family-status').textContent = 'Chọn một kiểu đứng làm font gốc để tránh nghiêng chữ hai lần.'; return; }
     const styles = [...picker.querySelectorAll('input:checked:not(:disabled)')].map(input => input.value);
-    if (!styles.length) { $('family-status').textContent = 'Chọn ít nhất một kiểu chữ.'; return; }
     familyRunning = true;
     $('family-create').disabled = $('family-close').disabled = true;
     for (const input of familyDialog.querySelectorAll('input,select')) input.disabled = true;
@@ -762,8 +807,13 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
       $('family-status').textContent = 'Đang kiểm file gốc trước khi tạo…';
       const preflight = familyPreflight(opentype.parse(await familyRecord.blob.arrayBuffer()), { baseWeight: anchor.weight });
       if (!preflight.ready) throw new Error(preflight.problems.join('. ') + '. Hãy mở để chỉnh sửa và kiểm lại.');
+      const even = await evenFamily(familyRecord, text => { $('family-status').textContent = text; });
+      if (!styles.length) { await refresh(familyRecord.id); $('family-status').textContent = even.note ? even.note.trim() + ' Family đã có đủ các kiểu làm được.' : 'Không có kiểu mới để tạo, nét của các kiểu đã có đều.'; return; }
+      $('family-status').textContent = 'Đang tạo family…';
       const existingStyles = groups.find(group => group.family === familyRecord.family)?.members.map(identifyFamilyStyle) || [];
-      await createFontFamily(familyRecord, styles, $('family-text').value, async result => {
+      // Dựng kiểu mới từ hình trước khi cân rồi cân từng kiểu: dựng từ bản đã cân làm gãy đuôi m F ở kiểu mảnh.
+      const before = records.find(item => item.id === sourceId)?.unbalanced || familyRecord.unbalanced;
+      await createFontFamily(before && even.balance ? { ...familyRecord, blob: before.blob } : familyRecord, styles, $('family-text').value, async result => {
         const face = new FontFace('family-proof-' + crypto.randomUUID(), await result.blob.arrayBuffer());
         let previewLoaded = false;
         try { await face.load(); document.fonts.add(face); previewLoaded = true; }
@@ -808,14 +858,14 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
         const actions = document.createElement('div'); actions.className = 'tool-row'; actions.append(link,editButton,savedLabel);
         row.append(label,auditLine,proof,actions); $('family-results').append(row);
         $('family-status').textContent = 'Đã hoàn tất ' + savedCount + ' / ' + styles.length + ': ' + result.style + '.';
-      }, { existingStyles, baseWeight: anchor.weight, masters: (groups.find(group => group.family === familyRecord.family)?.members || []).filter(item => item.id !== sourceId && !item.generatedFrom && !item.quality && !identifyFamilyStyle(item).endsWith(' Italic')).map(item => ({ blob: item.blob, weight: familyStyles.find(style => style.style === identifyFamilyStyle(item))?.weight })).filter(item => item.weight), angle: Number($('family-italic-angle').value), onError: (style, error) => { failures.push(style + ': ' + error.message); } });
+      }, { existingStyles, balance: even.balance, baseWeight: anchor.weight, masters: (groups.find(group => group.family === familyRecord.family)?.members || []).filter(item => item.id !== sourceId && !item.generatedFrom && !item.quality && !identifyFamilyStyle(item).endsWith(' Italic')).map(item => ({ blob: item.blob, weight: familyStyles.find(style => style.style === identifyFamilyStyle(item))?.weight })).filter(item => item.weight), angle: Number($('family-italic-angle').value), onError: (style, error) => { failures.push(style + ': ' + error.message); } });
       await refresh(familyRecord.id);
-      $('family-status').textContent = 'Hoàn tất ' + savedCount + ' / ' + styles.length + ' kiểu trong family ' + familyRecord.family + '.' + (failures.length ? '\nChưa tạo được: ' + failures.join('\n') : ' Các bản nháp đã qua kiểm glyph và metadata; còn cần duyệt dấu, lòng chữ, khoảng cách và ứng dụng thực tế.');
+      $('family-status').textContent = 'Hoàn tất ' + savedCount + ' / ' + styles.length + ' kiểu trong family ' + familyRecord.family + '.' + even.note + (failures.length ? '\nChưa tạo được: ' + failures.join('\n') : ' Các bản nháp đã qua kiểm glyph và metadata; còn cần duyệt dấu, lòng chữ, khoảng cách và ứng dụng thực tế.');
     } catch (error) {
       await refresh(familyRecord.id);
       $('family-status').textContent = 'Tạo family chưa hoàn tất: ' + error.message + '. Các kiểu đã lưu vẫn có trong bộ sưu tập.';
     }
-    finally { familyRunning = false; $('family-create').disabled = $('family-close').disabled = false;
+    finally { familyRunning = false; showUnbalance(); $('family-create').disabled = $('family-close').disabled = false;
       for (const input of familyDialog.querySelectorAll('input,select')) input.disabled = !!input.dataset.occupied;
       familyDialog.querySelectorAll('[data-family-edit]').forEach(button => { button.disabled = false; });
     }

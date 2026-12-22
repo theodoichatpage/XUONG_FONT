@@ -41,6 +41,30 @@ Kiểu không đạt vẫn lưu làm bản nháp kèm lý do; family không cầ
 
 **Thu mảnh theo tỷ lệ tại chỗ** (`amountsFor`, `keepThin`, `thinHorned` trong `site/font-family.js`): mỗi chữ thu theo bề dày nét của chính nó; nét ngang mảnh thu theo bề dày của nó rồi nối dọc trục; râu ơ ư tách riêng, thu nhẹ như dấu. Dấu câu, ký hiệu và dấu thanh thu theo bề dày tại từng điểm (`thinLocally`): nét thuôn giữ được mũi nhọn, ngã của õ ẽ ũ mảnh như nhau. Thu cùng một độ cho mọi nét (cách cũ) làm Thin của Sử Việt Kiêu Hùng lệch nét 1,31 lần, mất gạch đ, hỏi của Ở như sợi tóc.
 
+## Độ đều nét và canh hàng (cân Regular trước, rồi mới làm family)
+
+Nguồn nghề (Design With FontForge; Microsoft Character Design Standards): vẽ H và O trước rồi suy ra chữ hoa khác, n và o cho chữ thường; chữ hoa đậm hơn chữ thường một chút; nét xiên nhẹ hơn một chút; chữ tròn nhô quá vạch. **Google Fonts không quy định số đo nét**, các nguồn trên cũng không ghi số. Số dưới đây do Xưởng đo ngày 22/12/2026 trên Noto Sans, Source Code Pro, Bebas Neue, đối chiếu Arial, Arial Narrow, Segoe UI, Calibri, Franklin Gothic, Impact. Font có chủ ý khác (serif tương phản cao, viết tay) thì không áp.
+
+| Bộ phận | Chuẩn |
+|---|---|
+| Nét thẳng B D E F I J K L P R T U so với H | 1,00, nét trái = nét phải |
+| Nét cong O C G Q so với H; o c e so với n | 1,00 (kiểu cạnh phẳng như Bebas, Impact) đến 1,08 |
+| Nét đứng M N | 0,92–1,00 |
+| Nét xiên V X Y Z v x y | 0,88–1,00 |
+| Nét xiên W w (bốn nét chật) | 0,82–1,00 |
+| Số so với H | 0,93–1,03 |
+| Chữ hoa so với chữ thường | 1,03–1,08 (tham khảo) |
+| Đỉnh chữ phẳng, chữ tròn | bằng H; nhô 1% |
+
+- `python scripts/balance-stems.py vào.ttf ra.ttf [--carve]` cân cả font: chỉ thêm, bớt mực trong thân nét, giữ lòng chữ, đầu nét, khoảng trống hai bên. Không ghi đè file gốc. `--carve` cho kiểu mảnh: khoét tiếp đáy góc V W N v y theo hai mép nét.
+- Trong Xưởng (`site/stem-balance.js`, cùng thuật toán và số): **sửa là sửa cả family trong một lần, tự động**. Bấm Tạo family trọn bộ thì Xưởng đo mọi kiểu đã có; font lệch (từ 15 chữ cái lệch quá 8%, hoặc có chữ lệch hàng quá 5%) thì cân hết các kiểu đã có và mọi kiểu sắp sinh, hiện hình trước/sau, giữ bản trước để **Hoàn tác cân nét**.
+- Chữ sửa tay (`manualChars`) không bị đổi, chỉ báo; sửa tay O thì Ô Ơ… cũng giữ theo. File font gốc của nhà thiết kế không bị đè: Xưởng thêm bản XFVN đã cân.
+- Kiểu mới dựng từ hình **trước** khi cân rồi mới cân từng kiểu; dựng từ Regular đã cân làm gãy đuôi m F ở kiểu mảnh.
+- Tự bỏ qua font tương phản thanh đậm (nét ngang O dưới 0,5 nét đứng), chữ viết, và font mà H, n không có đúng hai nét đứng.
+- Kerning chống dính (`site/collision-kerning.js`) chạy lại **sau** khi cân nét; đầu râu ơ ư cách chữ kế ít nhất 1/4 nét của chính font (ữn, ời).
+- Tự nhận diện không thay được quyền sử dụng: font của người khác chỉ làm khi giấy phép cho sửa. Tên có thêm "VN" không đổi bản quyền; xem bảng name của file.
+- Cổng (`release-check.py`) so với chuẩn **tuyệt đối**, không so với bản gốc: Regular lệch thì `compareStyle` vẫn báo đạt vì mọi kiểu lệch như nhau (Sử Việt Kiêu Hùng 2.000: Ơ 100, D 65, Y treo cao 62 đơn vị mà vẫn qua cổng).
+
 ## Kerning
 
 - Đọc kerning gốc từ GPOS trước, bảng `kern` sau (`fontKernPairs`): phần lớn font hiện đại chỉ còn GPOS, đọc mỗi bảng `kern` là mất hết kerning khi Việt hóa.

@@ -16,6 +16,7 @@ const { finishFont } = require('../src/finish-font');
 import { compareStyle, measureStyle } from './style-evenness.js';
 import { targetStems, stemBetween } from './stem-ratio.js';
 import { collisionKerning, mergeKerning } from './collision-kerning.js';
+import { balanceEntries, fontEntries, leanOf } from './stem-balance.js';
 
 // Chữ Việt có dấu (trừ râu ơ ư và Đ đ vốn liền thân).
 const isAccented = char => checkSet.has(char) && [...char.normalize('NFD')].length > 1;
@@ -933,6 +934,62 @@ function restoreMarks(path, shift, { top, bottom }) {
   return output;
 }
 
+// Bản gốc đã cân, chỉ để đo: kiểu đã cân phải so với gốc đã cân.
+function balancedCopy(source) {
+  const entries = fontEntries(source); balanceEntries(entries, { em: source.unitsPerEm });
+  return { unitsPerEm: source.unitsPerEm, tables: source.tables, charToGlyphIndex: c => source.charToGlyphIndex(c), charToGlyph: c => { const path = new opentype.Path(); path.commands = entries[source.charToGlyphIndex(c)].path.commands; return { path }; } };
+}
+// Kerning gốc theo ký tự (glyph đổi số thứ tự khi đóng lại file).
+function kerningByChar(source, original, indexChars) {
+  let sourcePairs = []; try { sourcePairs = fontKernPairs(original); } catch { /* bảng lạ: dùng cặp opentype.js đọc được */ }
+  return (sourcePairs.length ? sourcePairs : Object.entries(source.kerningPairs ?? {}).map(([key, value]) => [...key.split(',').map(Number), value])).flatMap(([a, b, value]) => {
+    return indexChars.has(a) && indexChars.has(b) ? [[indexChars.get(a),indexChars.get(b),value]] : [];
+  });
+}
+// Đóng danh sách glyph (đơn vị font) thành file TTF hoàn chỉnh; dùng chung cho kiểu vừa sinh và bản cân nét.
+function packStyle(source, glyphs, { family, style, weight, italic, angle, ascent, descent, kerning }) {
+  const upm = source.unitsPerEm;
+  // Use the same TrueType writer as the editor's download flow.
+  // This avoids a second CFF serialization path for imported outlines.
+  const parts = [`<svg xmlns="http://www.w3.org/2000/svg"><defs><font id="FamilyFont" horiz-adv-x="${upm / 2}">`,
+    `<font-face font-family="${escapeXML(family)}" font-weight="${weight}" font-style="${italic ? 'Italic' : 'Regular'}" units-per-em="${upm}" ascent="${ascent}" descent="${descent}"/>`];
+  for (const [index, glyph] of glyphs.entries()) {
+    const d = escapeXML(glyph.path.toPathData(3));
+    if (index === 0) parts.push(`<missing-glyph horiz-adv-x="${glyph.advanceWidth}" d="${d}"/>`);
+    for (const point of glyph.unicodes) {
+      if (!Number.isInteger(point) || point < 32 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) continue;
+      parts.push(`<glyph glyph-name="uni${point.toString(16)}" unicode="&#${point};" horiz-adv-x="${glyph.advanceWidth}" d="${d}"/>`);
+    }
+  }
+  parts.push('</font></defs></svg>');
+  const output = svg2ttf(parts.join(''), { familyname: family, subfamilyname: style,
+    fullname: family + ' ' + style, copyright: source.getEnglishName('copyright') || '', ts: 0 });
+  let bytes = new Uint8Array(output.buffer);
+  // Kiểu mới có bề rộng nét khác bản gốc: giãn thêm các cặp chồng nét (đo trên hình mới), giữ kerning gốc cho các cặp khác.
+  const scale = 1000 / upm, shapes = glyphs.flatMap(glyph => glyph.unicodes.map(code => ({ char: String.fromCodePoint(code), d: glyph.path.commands.length ? toD(glyph.path, upm) : '', advance: glyph.advanceWidth * scale })));
+  const styleKerning = mergeKerning(kerning, collisionKerning(shapes, kerning.map(([l, r, v]) => [l, r, v * scale])).map(([l, r, v]) => [l, r, Math.round(v / scale)]));
+  if (styleKerning.length) bytes = addKerning(bytes, styleKerning);
+  // Thông số dòng lấy theo font gốc cho mọi kiểu (đổi kiểu không nhảy dòng); vùng Win tự nới ôm hết dấu của từng kiểu.
+  const legal = Object.fromEntries(['copyright', 'trademark', 'manufacturer', 'designer', 'license', 'licenseURL'].map(name => [name, source.getEnglishName(name)]));
+  return finishFont(applyStyleMetadata(bytes, { weight, italic, angle }), { family, style, weight, italic, angle, ascent: source.ascender, descent: source.descender, fsType: source.tables.os2?.fsType, legal, kerning: styleKerning });
+}
+// Cân nét, canh hàng một kiểu đã có trong family (skill: release-gate.md, Độ đều nét). Chữ sửa tay (locked) giữ nguyên.
+export async function balanceFontFile(blob, { family, style, weight, italic, locked = [] }) {
+  const original = await blob.arrayBuffer(), source = opentype.parse(original);
+  if (source.tables.fvar) throw new Error('Font biến thiên không cân nét được.');
+  const entries = fontEntries(source); balanceEntries(entries, { em: source.unitsPerEm, lean: leanOf(source), locked, thin: weight < 400 });
+  const indexChars = new Map(entries.flatMap((e, i) => e.chars.length ? [[i, e.chars[0]]] : []));
+  let ascent = source.ascender, descent = source.descender;
+  const glyphs = entries.map(e => { const path = new opentype.Path(); path.commands = e.path.commands;
+    if (path.commands.length) { const b = path.getBoundingBox(); ascent = Math.max(ascent, Math.ceil(b.y2)); descent = Math.min(descent, Math.floor(b.y1)); }
+    return { unicodes: e.chars.map(c => c.codePointAt(0)), advanceWidth: Math.max(0, Math.round(e.advance)), path }; });
+  const bytes = packStyle(source, glyphs, { family, style, weight, italic, angle: -(source.tables.post?.italicAngle || 0), ascent, descent, kerning: kerningByChar(source, original, indexChars) });
+  const checked = opentype.parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)), problems = familyPreflight(checked).problems.filter(m => m !== 'Cần chọn kiểu đứng.' && !/độ đậm|weight/i.test(m));
+  for (const [i, e] of entries.entries()) for (const c of e.chars) if (c.codePointAt(0) >= 32 && source.glyphs.get(i).path.commands.length && !checked.charToGlyph(c).path.commands.length) throw new Error('Cân nét làm rỗng chữ ' + c);
+  if (problems.length) throw new Error(problems.join('. '));
+  return new Blob([bytes], { type: 'font/ttf' });
+}
+
 // Kiểm trước kiểu nào font gốc làm được (cùng phép kiểm lượt 1 của createFontFamily, chỉ trên chữ cái và số không dấu):
 // làm mờ, không cho chọn kiểu không đạt (skill: family không cần đủ kiểu; kiểu không đạt chuẩn thì không tạo).
 // Trả về Map tên kiểu đứng → lý do không làm được (null nếu làm được). Kiểu nghiêng theo kiểu đứng cùng độ đậm.
@@ -984,10 +1041,7 @@ export async function createFontFamily(record, chosen, text, onResult, options =
     const codes = codePointsByGlyph.get(i);
     if (codes?.length) indexChars.set(i, String.fromCodePoint(codes[0]));
   }
-  let sourcePairs = []; try { sourcePairs = fontKernPairs(original); } catch { /* bảng lạ: dùng cặp opentype.js đọc được */ }
-  const kerning = (sourcePairs.length ? sourcePairs : Object.entries(source.kerningPairs ?? {}).map(([key, value]) => [...key.split(',').map(Number), value])).flatMap(([a, b, value]) => {
-    return indexChars.has(a) && indexChars.has(b) ? [[indexChars.get(a),indexChars.get(b),value]] : [];
-  });
+  const kerning = kerningByChar(source, original, indexChars);
   const targets = missingFamilyStyles(chosen, options.existingStyles || []).map(style => familyStyles.find(item => item.style === style));
   if (targets.some(item => !item)) throw new Error('Kiểu family không hợp lệ.');
   let sourceMeasure;
@@ -1098,6 +1152,12 @@ export async function createFontFamily(record, chosen, text, onResult, options =
     // Lượt 2: ghép lại chữ có dấu bị dính từ thân và dấu đã làm đậm (thang 1000, trục y lên như trình sửa).
     const recomposed = welded.size ? recomposeWelded(upright, welded, codePointsByGlyph, upm, bodyWeigh, capHeight, Object.assign((mark, share = 1) => amount < 0 && markShift ? thinLocally(mark, 1 - (1 - markShift.ratio) * share, -amount) || reweigh(mark, -(1 - markShift.ratio) * share * breadthOf(mark) / 2) : reweigh(mark, amount * .27 * share), { ratio: markShift?.ratio })) : new Map();
     for (const i of welded) if (!recomposed.has(i)) throw new Error('Không ghép lại được ' + (codePointsByGlyph.get(i) || []).map(code => String.fromCodePoint(code)).join('/') + ' sau khi đổi độ đậm. Giữ bản gốc; cần thiết kế lại mức đậm này.');
+    // Cả family cùng một chuẩn nét: cân kiểu vừa dựng trước khi nghiêng, để kiểu nghiêng nhận đúng hình đã cân.
+    if (options.balance) {
+      const finals = upright.map((entry, i) => recomposed.get(i) || entry), entries = finals.map((entry, i) => ({ chars: (codePointsByGlyph.get(i) || []).map(code => String.fromCodePoint(code)), path: entry.path, advance: entry.advance }));
+      balanceEntries(entries, { em: upm, thin: weight < 400 });
+      entries.forEach((entry, i) => { if (entry.path === finals[i].path) return; const path = new opentype.Path(); path.commands = entry.path.commands; Object.assign(finals[i], { path, advance: entry.advance }); });
+    }
     // Tự đối chiếu quy tắc skill trên kiểu vừa sinh (dạng đứng, thang 1000): mọi chữ đều do Xưởng biến đổi nên chấm hết.
     const auditMap = new Map();
     for (let i = 0; i < upright.length; i++) {
@@ -1122,29 +1182,7 @@ export async function createFontFamily(record, chosen, text, onResult, options =
         descent = Math.min(descent, Math.floor(bounds.y1));
       }
     }
-    // Use the same TrueType writer as the editor's download flow.
-    // This avoids a second CFF serialization path for imported outlines.
-    const parts = [`<svg xmlns="http://www.w3.org/2000/svg"><defs><font id="FamilyFont" horiz-adv-x="${upm / 2}">`,
-      `<font-face font-family="${escapeXML(family)}" font-weight="${weight}" font-style="${italic ? 'Italic' : 'Regular'}" units-per-em="${upm}" ascent="${ascent}" descent="${descent}"/>`];
-    for (const [index, glyph] of glyphs.entries()) {
-      const d = escapeXML(glyph.path.toPathData(3));
-      if (index === 0) parts.push(`<missing-glyph horiz-adv-x="${glyph.advanceWidth}" d="${d}"/>`);
-      for (const point of glyph.unicodes) {
-        if (!Number.isInteger(point) || point < 32 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) continue;
-        parts.push(`<glyph glyph-name="uni${point.toString(16)}" unicode="&#${point};" horiz-adv-x="${glyph.advanceWidth}" d="${d}"/>`);
-      }
-    }
-    parts.push('</font></defs></svg>');
-    const output = svg2ttf(parts.join(''), { familyname: family, subfamilyname: style,
-      fullname: family + ' ' + style, copyright: source.getEnglishName('copyright') || '', ts: 0 });
-    let bytes = new Uint8Array(output.buffer);
-    // Kiểu mới có bề rộng nét khác bản gốc: giãn thêm các cặp chồng nét (đo trên hình mới), giữ kerning gốc cho các cặp khác.
-    const scale = 1000 / upm, shapes = glyphs.flatMap(glyph => glyph.unicodes.map(code => ({ char: String.fromCodePoint(code), d: glyph.path.commands.length ? toD(glyph.path, upm) : '', advance: glyph.advanceWidth * scale })));
-    const styleKerning = mergeKerning(kerning, collisionKerning(shapes, kerning.map(([l, r, v]) => [l, r, v * scale])).map(([l, r, v]) => [l, r, Math.round(v / scale)]));
-    if (styleKerning.length) bytes = addKerning(bytes, styleKerning);
-    // Thông số dòng lấy theo font gốc cho mọi kiểu (đổi kiểu không nhảy dòng); vùng Win tự nới ôm hết dấu của từng kiểu.
-    const legal = Object.fromEntries(['copyright', 'trademark', 'manufacturer', 'designer', 'license', 'licenseURL'].map(name => [name, source.getEnglishName(name)]));
-    bytes = finishFont(applyStyleMetadata(bytes, { weight, italic, angle }), { family, style, weight, italic, angle, ascent: source.ascender, descent: source.descender, fsType: source.tables.os2?.fsType, legal, kerning: styleKerning });
+    const bytes = packStyle(source, glyphs, { family, style, weight, italic, angle, ascent, descent, kerning });
     // Verify the exported bytes before handing them to storage or preview.
     const checked = opentype.parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
     const outputCheck = familyPreflight(checked);
@@ -1159,7 +1197,8 @@ export async function createFontFamily(record, chosen, text, onResult, options =
       if (index && point >= 32 && checkSet.has(String.fromCodePoint(point)) && source.glyphs.get(index).path.commands.length && !checked.charToGlyph(String.fromCodePoint(point)).path.commands.length) throw new Error('Bản xuất làm rỗng glyph ' + String.fromCodePoint(point));
     }
     // Cổng duyệt nét so với kiểu gốc: đo trên file cuối. Kiểu nghiêng đo được như kiểu đứng (cùng độ nghiêng cho mọi nét).
-    const evenness = compareStyle(sourceMeasure ??= measureStyle(source), checked, { from: base.weight, to: weight });
+    sourceMeasure ??= measureStyle(options.balance ? balancedCopy(source) : source);
+    const evenness = compareStyle(sourceMeasure, checked, { from: base.weight, to: weight });
     return { plan: plans.get(weight), name: family + ' ' + style, family, filename: family + '-' + style.replace(/ /g, '') + '.ttf',
       blob: new Blob([bytes], { type: 'font/ttf' }), style, weight, italic, draft: true, quality: { coverage: outputCheck.coverage.counts, checkedAt: new Date().toISOString(), optical: 'not-tested', method: between ? 'interpolation' : 'outline-offset', oblique: italic, evenness: evenness.problems, keptOriginal: keptOriginal.length, recomposed: recomposed.size, audit }, isSource: false, text };
     }

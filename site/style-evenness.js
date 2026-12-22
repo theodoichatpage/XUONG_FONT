@@ -91,7 +91,7 @@ export function compareStyle(source, styled, weights) {
     if (before > .03 * a.stem ** 2 && after != null && after < least * before) lost.push(char);
   }
   // Thanh ngang t f: đo phần tay thò ra khỏi thân. Nét mảnh hay đậm đi thì cả thanh ngắn, dài theo thân, tay thì không được cụt.
-  for (const char of ['t', 'f']) { const bar = m => { const p = m.shape(char); if (!p.length) return 0; const box = boxOf(p); let best = 0; for (let i = 4; i < 38; i++) { const r = runs(p, box.y0 + (box.y1 - box.y0) * i / 40); if (r.length === 1) best = Math.max(best, (r[0][1] - r[0][0]) * m.k); } return best; }; const before = bar(a), after = bar(b); if (before > 1.4 * a.stem && after - b.stem < .5 * (before - a.stem)) lost.push(char); }
+  for (const char of ['t', 'f']) { const bar = m => { const p = m.shape(char); if (!p.length) return 0; const box = boxOf(p); let best = 0; for (let i = 4; i < 38; i++) { const r = runs(p, box.y0 + (box.y1 - box.y0) * i / 40); if (r.length === 1) best = Math.max(best, (r[0][1] - r[0][0]) * m.k); } return best; }; const before = bar(a), after = bar(b); if (before > 1.4 * a.stem && after - (b.stems.get(char) || b.stem) < .5 * (before - (a.stems.get(char) || a.stem))) lost.push(char); }   // tay = bề rộng thanh trừ nét của chính chữ đó
   if (lost.length) problems.push({ rule: 'lost-part', chars: lost.join(' '), message: 'Gạch, thanh ngang hoặc râu mất nét so với bản gốc.' });
   // Dấu câu, ký hiệu: mỗi hàng cắt ngang phải đổi độ dày cùng cỡ với nét chữ. Dày vọt lên = cục vá ở đầu nét; mảnh hẳn = sợi tóc;
   // khác số lòng = lỗ kim nở to. (22/12/2026: / ( ) , ; % của Thin hỏng mà các phép đo chữ cái đều cho đạt.)
