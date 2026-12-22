@@ -1,6 +1,6 @@
 import opentype from 'opentype.js';
 import { glyphBounds } from './glyph-review.js';
-import { toneSamples } from './vietnamese.js';
+import { toneSamples, deriveBarredD } from './vietnamese.js';
 import svgpath from 'svgpath';
 import { addedByPacker, fontKernPairs } from '../src/finish-font.js';
 
@@ -68,14 +68,7 @@ export function importAccentSamples(glyphs, { vietnamese = false } = {}) {
     });
     if (paths.length) glyphs.set(mark, { char: mark, d: paths.join(' '), advance: donor.advance, source: 'Font gốc' });
   }
-  for (const [root, target] of [['D', 'Đ'], ['d', 'đ']]) {
-    if (glyphs.has(target) || !glyphs.has(root)) continue;
-    const base = glyphs.get(root);
-    const { x, y, width, height } = glyphBounds(base);
-    const barY = y + height * (root === 'D' ? .52 : .78);
-    const thickness = height * .07;
-    const left = x - width * .12, right = x + width * (root === 'D' ? .52 : 1.1);
-    glyphs.set(target, { ...base, char: target, source: 'Ghép dấu', base: root,
-      d: base.d + ` M${left} ${barY} H${right} V${barY + thickness} H${left} Z` });
-  }
+  // Đ đ: một công thức duy nhất với nút Tạo dấu tiếng Việt (lỗi 22/12/2026: ở đây từng vẽ gạch đ dài quá hai mép chữ, ngược
+  // chiều với thân nên chỗ chồng bị khoét, và mọi kiểu family bị từ chối vì chữ đ).
+  if (glyphs.has('D') || glyphs.has('d')) for (const glyph of deriveBarredD(glyphs)) if (!glyphs.has(glyph.char)) glyphs.set(glyph.char, { ...glyph, source: 'Ghép dấu' });
 }

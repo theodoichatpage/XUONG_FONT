@@ -5,6 +5,7 @@
 // đoạn nét quanh chỗ nối để râu ghép vào chữ khác vẫn chồng lên thân.
 import ClipperLib from 'clipper-lib';
 import { toPolygons } from './borrow-glyphs.js';
+import { smoothClosed } from './curve-fit.js';
 import svgpath from 'svgpath';
 import { glyphBounds } from './glyph-review.js';
 
@@ -173,7 +174,7 @@ export function strokeTerminal(glyphs, stem, topRightEdge) {
     const cut = [[{ X: Math.round((b.x + .7 * b.width) * S), Y: -1e5 * S }, { X: 1e5 * S, Y: -1e5 * S }, { X: 1e5 * S, Y: 1e5 * S }, { X: Math.round((b.x + .7 * b.width) * S), Y: 1e5 * S }]];
     const ball = run(ClipperLib.ClipType.ctIntersection, polys, cut);
     if (!ball.length) return { terminal: 'plain', middle };
-    const d = toD(ball), bb = glyphBounds({ d });
+    const d = ball.map(part => smoothClosed(part.map(q => [q.X / S, q.Y / S]))).join(' '), bb = glyphBounds({ d });
     return { terminal, middle, ball: { d: svgpath(d).translate(-(bb.x + bb.width / 2), -(bb.y + bb.height / 2)).round(1).toString(), width: bb.width, height: bb.height } };
   } catch { return null; }
 }

@@ -1986,11 +1986,14 @@ const fontCollection = setupFontCollection(() => currentFontExport, async (recor
     for (const glyph of composeVietnamese(drafts)) {
       if (!drafts.has(glyph.char)) drafts.set(glyph.char, glyph);
     }
+    // Như nút Tạo dấu tiếng Việt: Đ đ và dấu câu, ký hiệu còn trống cũng dựng từ nét của font (lỗi 22/12/2026: thiếu ₫ mà không nói).
+    for (const glyph of deriveBarredD(drafts, measureStem(drafts))) if (!drafts.get(glyph.char)?.d) drafts.set(glyph.char, glyph);
+    for (const glyph of deriveSymbols(drafts)) if (!drafts.get(glyph.char)?.d) drafts.set(glyph.char, glyph);
   }
   // Mở lại bản Việt hóa: chữ font gốc không có là do Xưởng ghép trước đây. Đánh dấu là chữ ghép (không phải nét nhà
   // thiết kế) và bỏ dấu mẫu Xưởng đã dựng, để Tạo dấu tiếng Việt dựng lại theo chuẩn mới nhất.
   let regenerable = 0;
-  const manual = new Set(editOnly ? record.manualChars || [] : []);
+  const manual = new Set(record.manualChars || []);   // Việt hóa lại một bản đã sửa tay cũng phải giữ khóa
   if (editOnly && original) {
     const base = (await importFontFile(original)).glyphs;
     for (const [char, glyph] of [...drafts]) {
@@ -2015,6 +2018,8 @@ const fontCollection = setupFontCollection(() => currentFontExport, async (recor
   $('name').value = (record.name + (editOnly ? '' : ' Việt hóa')).slice(0, 40);
   $('sample').value = $('sample').defaultValue;
   $('spacing').value = 0;
+  // Bước quan trọng nhất của Xưởng: sửa theo bảng quy tắc rồi đối chiếu cả bảng (nét, dấu, khoảng cách, dấu câu, đủ ký tự).
+  const ruleNote = editOnly ? '' : enforceRules(missingBefore.filter(char => glyphs.has(char)));
   refresh();
   const added = missingBefore.filter(char => glyphs.has(char));
   const missing = charset.filter(char => !glyphs.has(char));
@@ -2023,7 +2028,7 @@ const fontCollection = setupFontCollection(() => currentFontExport, async (recor
   status(editOnly
     ? (regenerable ? regenerable + ' chữ có dấu do Xưởng ghép (so với ' + original.name + '); bấm Tạo dấu tiếng Việt để ghép lại theo chuẩn mới.'
       : record.name.startsWith('XFVN - ') && !original ? 'Không thấy font gốc trong Bộ sưu tập nên mọi chữ được giữ như nét gốc; thêm font gốc vào Bộ sưu tập để ghép lại dấu.' : '')
-    : 'Đã thêm ' + added.length + ' ký tự.' + (missing.length ? '' : ' Đã đủ bộ ký tự tiếng Việt.') + audit);
+    : 'Đã thêm ' + added.length + ' ký tự.' + (missing.length ? ' CÒN THIẾU, cần vẽ thêm: ' + missing.join(' ') + '.' : ' Đã đủ bộ ký tự tiếng Việt.') + audit + ruleNote);
   return true;
 }, runFontQuality);
 
@@ -2234,7 +2239,7 @@ function enforceRules(chars) {
   const { map, changed } = fixRules(glyphs, { editable, chars: chars ? new Set(chars) : undefined });
   if (changed.length) glyphs = keepLocked(map);
   const result = checkRules(glyphs, { editable });
-  return (changed.length ? ' Sửa theo quy tắc: ' + changed.join(' ') + '.' : '') + ruleMessage(result, { only: ['dot-i', 'colon-dots', 'dot-below', 'punct-place', 'heights', 'horn', 'horn-pair', 'marks'] });
+  return (changed.length ? ' Sửa theo quy tắc: ' + changed.join(' ') + '.' : '') + ruleMessage(result, { only: ['dot-i', 'colon-dots', 'dot-below', 'punct-place', 'heights', 'horn', 'horn-pair', 'marks', 'mark-sync', 'spacing', 'coverage'] });
 }
 // Font do chính người dùng dựng trong Xưởng (không phải nét của nhà thiết kế khác):
 // - file Xưởng xuất mang mô tả "Made with draw-your-font" (src/assemble.js), kể cả khi được Nhập TTF vào Bộ sưu tập;
@@ -2404,7 +2409,7 @@ async function fixByRules() {
       + (before?.checked ? ' Trước khi sửa: đạt ' + before.passed + '/' + before.checked + ' chỉ số.' : '')
       + (handMisplaced.length ? ' Chữ sửa tay đặt dấu lệch quy tắc (giữ nguyên; mở Font Lab, bấm Dựng lại theo quy tắc nếu muốn theo chuẩn): '
         + handMisplaced.slice(0, 8).map(issue => issue.char + ' ' + issue.measure).join('; ') + (handMisplaced.length > 8 ? '; …' : '') + '.' : '')
-      + auditMessage(after) + ruleMessage(checkRules(draft, { editable: glyph => glyph && !glyph.locked && (importedMetrics?.ownFont || glyph.source !== 'Font gốc'), marksOf }), { only: ['dot-i', 'colon-dots', 'dot-below', 'punct-place', 'heights', 'horn', 'horn-pair', 'outline', 'mark-place'] });
+      + auditMessage(after) + ruleMessage(checkRules(draft, { editable: glyph => glyph && !glyph.locked && (importedMetrics?.ownFont || glyph.source !== 'Font gốc'), marksOf }), { only: ['dot-i', 'colon-dots', 'dot-below', 'punct-place', 'heights', 'horn', 'horn-pair', 'outline', 'mark-place', 'mark-sync', 'spacing', 'coverage'] });
     if (!changed.length) {
       status('Hoàn thiện font: không có gì cần sửa theo quy tắc.' + tail + ' Đang kiểm file font…');
       if (missing.length) setTimeout(() => drawMissingWithAI(missing), 0);

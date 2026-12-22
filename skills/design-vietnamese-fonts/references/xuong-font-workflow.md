@@ -2,6 +2,12 @@
 
 Dự án hiện tại: https://xuong-font.vercel.app/ ; mã nguồn theodoichatpage/XUONG_FONT. Kiểm tra mã hiện hành trước sửa, vì các nút có thể thay đổi.
 
+## Luồng chính (người dùng 22/12/2026)
+
+1. **Đẩy font mẫu lên** Bộ sưu tập.
+2. Bấm **Việt hóa**: dựng dấu, ghép chữ, dựng ký hiệu thiếu, sửa theo bảng quy tắc rồi đối chiếu cả bảng (nét, dấu, khoảng cách, dấu câu, đủ ký tự). Dòng báo kết quả kể tên mọi chữ lệch. Đây là bước quan trọng nhất: chưa đạt thì chưa tạo family.
+3. Bấm **Tạo family trọn bộ**: mọi kiểu font chịu được, qua cổng duyệt nét. Kiểu nào bỏ thì nói lý do.
+
 ## Người dùng thao tác
 
 1. Mở **Bộ sưu tập Font**, chọn font hoặc kiểu trong family.

@@ -3,14 +3,11 @@
 // $ dựng từ S, % từ vòng tròn dày theo nét thân, { } từ ngoặc, * từ nét thon. Ký tự hình phức tạp (? @ &) không tự vẽ: cần ảnh mẫu.
 import svgpath from 'svgpath';
 import { glyphBounds } from './glyph-review.js';
-import { polygon, strokeAlong, outerDirection, measureStem, deriveMarkSamples, strokeContrast } from './vietnamese.js';
+import { polygon, strokeAlong, outerDirection, measureStem, deriveMarkSamples, strokeContrast, reversePath } from './vietnamese.js';
 
 const rect = (x0, y0, x1, y1) => polygon([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
 
-function reverse(d) {
-  const points = svgpath(d).abs().segments.filter(([c]) => c === 'M' || c === 'L').map(([, x, y]) => [x, y]);
-  return polygon(points.reverse());
-}
+const reverse = reversePath;   // giữ đường cong: đuôi phẩy giờ là nét cong
 
 function contours(d) {
   const list = [];

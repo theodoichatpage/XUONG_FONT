@@ -22,7 +22,7 @@ const parse = b => opentype.parse(b.buffer.slice(b.byteOffset, b.byteOffset + b.
   const written = new Set();
   for (const [i, file] of files.entries()) {
     const bytes = finishFont(raw[i], { ascent, descent, ...(family && { family }), ...(version && { version }), ...(legal && { legal }) }), names = readNames(parseSfnt(bytes).get('name')), name = names[6] + '.ttf';
-    const evenness = base ? compareStyle(base, parse(bytes)) : null, result = await assessFont({ name, blob: new Blob([bytes]), quality: { evenness: evenness?.problems } }), blockers = releaseBlockers(result);
+    const evenness = base ? compareStyle(base, parse(bytes), { from: 400, to: parse(bytes).tables.os2.usWeightClass }) : null, result = await assessFont({ name, blob: new Blob([bytes]), quality: { evenness: evenness?.problems } }), blockers = releaseBlockers(result);
     const final = parse(bytes), missing = SALE.filter(c => !(final.charToGlyph(c).path?.commands.length)), refused = missing.filter(c => !allowMissing.includes(c));
     if (refused.length) blockers.push('Thiếu ký tự khi bán: ' + refused.join(' ') + ' (dựng thêm, hoặc chấp nhận bằng --allow-missing)');
     const partial = missingParts(final); if (partial.length) blockers.push('Ký tự thiếu bộ phận: ' + partial.join(' '));

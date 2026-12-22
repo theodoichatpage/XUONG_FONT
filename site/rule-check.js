@@ -5,7 +5,7 @@
 import ClipperLib from 'clipper-lib';
 import svgpath from 'svgpath';
 import { glyphBounds } from './glyph-review.js';
-import { measureStem, charset, rightEdgeAt, accented, composeVietnamese } from './vietnamese.js';
+import { measureStem, charset, rightEdgeAt, accented, composeVietnamese, meanStrokeWidth } from './vietnamese.js';
 import { normalizeHeights, normalizePunctuation, normalizeDotBelow } from './font-heights.js';
 import { placePunctuation } from './punctuation-rules.js';
 import { outlineDefects } from './outline-quality.js';
@@ -210,7 +210,10 @@ export const RULES = [
   { id: 'outline', text: 'Viền không xù, đường cong không gấp khúc', skill: 'references/xuong-font-workflow.md 2',
     check(map, ctx) {
       const out = [];
-      for (const [char, g] of map) { if (!g?.d || !ctx.editable(g)) continue; const q = outlineDefects(g.d); if (q.total) out.push({ char, measure: q.total + ' lỗi', target: 0 }); }
+      for (const [char, g] of map) { if (!g?.d || !ctx.editable(g)) continue; const q = outlineDefects(g.d), root = map.get({ đ: 'd', Đ: 'D', '₫': 'd' }[char] || char.normalize('NFD')[0]);
+        // Chữ ghép: thân là nét nhà thiết kế, chỉ tính phần Xưởng thêm vào.
+        const own = (g.source === 'Ghép dấu' || char === '₫') && root?.source === 'Font gốc' && root.d ? outlineDefects(root.d).total : 0;
+        if (q.total > own) out.push({ char, measure: q.total - own + ' lỗi', target: 0 }); }
       return out;
     } },
   { id: 'marks', text: 'Dấu Xưởng ghép theo chuẩn đo dấu', skill: 'references/mark-standards.md',
@@ -221,6 +224,30 @@ export const RULES = [
     } },
   { id: 'mark-place', text: 'Dấu từng chữ đúng khoảng hở, cỡ, vị trí theo quy tắc ghép', skill: 'references/mark-standards.md',
     check(map, ctx) { return markPlacement(map, ctx.marksOf ? { ours: ctx.marksOf } : undefined); } },
+  { id: 'mark-sync', text: 'Râu, hỏi, ngã, sắc Xưởng dựng cùng một độ đậm, viền ít điểm neo', skill: 'references/mark-standards.md (Dấu và râu cùng một nét)',
+    // Người dùng 22/12/2026: râu ơ là nêm thẳng hàng chục điểm neo cạnh móc hỏi cong, trông như hai font.
+    check(map) {
+      const made = ['̛', '̉', '̃', '́', '̀'].map(mark => map.get(mark)).filter(g => g?.d && g.source === 'Dựng từ nét chữ');
+      if (made.length < 2) return null;
+      const width = made.map(g => meanStrokeWidth(g.d)), sorted = [...width].sort((a, b) => a - b), mid = sorted[sorted.length >> 1], out = [];
+      made.forEach((g, i) => {
+        if (!near(width[i], mid, .5)) out.push({ char: g.char, measure: 'dày ' + Math.round(width[i]), target: Math.round(mid) });
+        const nodes = (g.d.match(/[LCQ]/gi) || []).length; if (nodes > 40) out.push({ char: g.char, measure: nodes + ' điểm neo', target: '≤ 40' });
+      });
+      return out;
+    } },
+  { id: 'spacing', text: 'Chữ có dấu rộng đúng bằng chữ gốc (chữ có râu chỉ rộng thêm)', skill: 'references/design-rules.md',
+    check(map) {
+      const out = []; let seen = 0;
+      for (const char of accented) {
+        const g = map.get(char), [root, ...marks] = char.normalize('NFD'), base = map.get(root);
+        if (!g?.d || !base?.d || g.source !== 'Ghép dấu' || !g.advance || !base.advance) continue;
+        seen++; const diff = g.advance - base.advance, horned = marks.includes('̛');
+        // i hẹp hơn mũ, ngã: được nới để dấu không đè chữ bên cạnh.
+        if (diff < -2 || (!horned && diff > (root === 'i' || root === 'I' ? .6 : .02) * base.advance + 2)) out.push({ char, measure: Math.round(g.advance), target: Math.round(base.advance) });
+      }
+      return seen ? out : null;
+    } },
   { id: 'coverage', text: 'Đủ bộ ký tự', skill: 'references/checking-coverage.md',
     check(map) { return charset.filter(char => !map.get(char)?.d).map(char => ({ char, measure: 'thiếu', target: 'có' })); } },
 ];
