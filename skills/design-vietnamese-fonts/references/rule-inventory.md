@@ -93,3 +93,17 @@ Soát lần cuối: 25/11/2026. Mỗi dòng: quy tắc, nơi Xưởng thực hi�
 | Đọc kerning gốc từ GPOS; giãn cặp chồng nét theo mức H–H, n–n của font | release-gate mục Kerning; `src/finish-font.js`, `site/collision-kerning.js` | Tự sửa; check:release mục 7, 8 |
 | OTS, HarfBuzz NFC = NFD, FontBakery universal | release-gate lớp 3; `scripts/release-check.py` | Chặn |
 | Tờ duyệt bằng mắt từng kiểu | release-gate lớp 4; `scripts/proof-font.cjs` | Hướng dẫn |
+| Độ đậm từng kiểu theo tỷ lệ nét Regular của chính font; chiều cao chữ không đổi | SKILL.md Tạo family; `site/stem-ratio.js`, `site/style-evenness.js` | Tự sửa / Chặn; check:rules mục 12 |
+| Lòng chữ không khép thành khe, không cục mực, dấu mảnh đều | release-gate lớp 2; `site/style-evenness.js` | Chặn |
+| Râu, hỏi, ngã, sắc cùng độ đậm, viền ít điểm neo | mark-standards (Dấu và râu cùng một nét); `mark-sync` trong `site/rule-check.js` | Báo; check:rules mục 12 |
+| Chữ có dấu rộng đúng bằng chữ gốc | design-rules; `spacing` trong `site/rule-check.js` | Báo; check:rules mục 12 |
+| Thiếu ký tự nào thì kể tên sau khi Việt hóa (& @ không tự dựng được) | checking-coverage; `coverage` | Báo |
+| Đ lấy đúng nét Ð của nhà thiết kế nếu font có; gạch đ cùng chiều với thân, không dài quá mép trái chữ | mark-standards; `deriveBarredD` (một công thức cho mọi đường Việt hóa) | Tự sửa; check:rules mục 12 |
+| Việt hóa từ Bộ sưu tập chạy đủ như nút Tạo dấu: ký hiệu thiếu, sửa theo bảng quy tắc, đối chiếu, tự lưu bản XFVN (không đè bản cùng tên) | xuong-font-workflow Luồng chính; `site/app.js`, `site/font-collection.js` | Tự sửa / Báo |
+| Mọi dấu ghép vào chữ cùng chiều vẽ với thân; đảo chiều phải giữ đường cong. Ngược chiều thì family làm đậm dấu như thân, dính vào chữ (Ă Bold) | `sameDirection`, `reversePath` trong `site/vietnamese.js` | Tự sửa; check:rules mục 12 |
+| Kiểu đậm: dấu đậm theo mức riêng của dấu, không theo thân (lỗi Ở Bold); ị có chấm nặng rời chân chữ, chấm trên bằng chấm của i | `recomposeOwn`, `splitMarks` trong `site/font-family.js`; luật `heavy-mark`, `faded-mark` | Tự sửa; check:family, cổng phát hành |
+| Kiểu mảnh: gạch Đ đ thu theo bề dày của chính gạch, không thu bằng độ thu của thân (Codex soát 22/12/2026) | `keepBar` trong `site/font-family.js` | Tự sửa; check:family |
+| Kiểu mảnh: râu dạng nét vát lấy nguyên contour râu, thu như dấu, cắm lại sâu như bản gốc; không mọc ngạnh | `thinHorned` | Tự sửa; xem hình |
+| Kiểu đậm: miệng e a c s phải còn hở; khép thì chữ đó nhẹ tay hơn | `mouthOpen` | Tự sửa |
+| Bản nháp tự sinh không đè kiểu đã sửa tay; Việt hóa lại bản đã sửa tay vẫn giữ khóa | `addFont`, `site/app.js` | Tự sửa |
+| Trước khi giao: Codex soát hình độc lập, từng góp ý phải đo lại rồi mới sửa hoặc bác | release-gate | Người làm |

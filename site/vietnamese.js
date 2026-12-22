@@ -1,3 +1,4 @@
+import { smoothShape, unfolded } from './curve-fit.js';
 import svgpath from 'svgpath';
 import { glyphBounds } from './glyph-review.js';
 import { MARK_STANDARDS as STD, STROKE_PER_MEASURED } from './mark-standards.js';
@@ -38,7 +39,7 @@ const compactHorn = 'M0 5 C17 10 31 20 39 34 C25 40 20 49 20 62 C20 80 34 94 52 
 const TWO_TIER = {
   '́': { circumflex: { name: 'sắc bên phải mũ', left: .38, bottom: .62, scale: .8 }, breve: { name: 'sắc trên trăng', center: .15, bottom: 1, lift: .02, scale: .8 } },
   '̀': { circumflex: { name: 'huyền bên trái mũ', right: -.38, bottom: .62, scale: .8 }, breve: { name: 'huyền trên trăng', center: -.1, bottom: 1, lift: .02, scale: .8 } },
-  '̉': { circumflex: { name: 'hỏi bên phải mũ', left: .32, bottom: .61, scale: 1 }, breve: { name: 'hỏi trên trăng', center: .02, bottom: .95, lift: 0, scale: 1 } },
+  '̉': { circumflex: { name: 'hỏi bên phải mũ', left: .32, bottom: .61, scale: 1 }, breve: { name: 'hỏi trên trăng', center: .02, bottom: .95, lift: 0, scale: .96 } },
   '̃': { circumflex: { name: 'ngã trên mũ', center: 0, bottom: 1, lift: .06, scale: .9 }, breve: { name: 'ngã trên trăng', center: 0, bottom: 1, lift: .04, scale: .9 } },
 };
 
@@ -72,10 +73,11 @@ function placeSecondTier(tier, plainRoot, sample, tone, structural, isCapital, b
   let y = mark.y + rule.bottom * mark.height + (rule.lift || 0) * body.xHeight;
   let k = standalone * rule.scale / source.height;
   // Dấu thanh đặt trên mũ/trăng (ngã trên mũ, mọi dấu trên trăng): font chuyên nghiệp không hạ đáy dấu thanh xuống dưới
-  // 1.04 chiều cao mũ (tier_Ẫ.bottom 1.04–1.39), mà thu nhỏ dấu thanh thêm (tối đa còn 50%) để vừa dòng.
+  // 1.04 chiều cao mũ (tier_Ẫ.bottom 1.04–1.39), mà thu nhỏ dấu thanh thêm (ngã trên mũ còn tối đa 60%, dấu trên trăng 50%: nhỏ hơn thì
+  // ngã trên Ẫ mảnh hẳn so với mũ, đọc thành vết xước).
   const above = rule.bottom >= .95, floor = above ? mark.y + Math.max(rule.bottom, 1.04) * mark.height : y - .25 * mark.height;
   if (above) y = Math.max(y, floor);
-  if (y + source.height * k > limit) k = Math.max(k * (above ? .5 : .65), (limit - y) / source.height);
+  if (y + source.height * k > limit) k = Math.max(k * (above ? (tone === '\u0303' && structural === '\u0302' ? .6 : .5) : .65), (limit - y) / source.height);
   if (y + source.height * k > limit) y = Math.max(floor, limit - source.height * k);
   const w = source.width * k;
   const x = rule.left !== undefined ? cx + rule.left * mark.width
@@ -84,7 +86,7 @@ function placeSecondTier(tier, plainRoot, sample, tone, structural, isCapital, b
   const top = Math.max(mark.y + mark.height, y + source.height * k), h = source.height * k;
   const shift = body.slant * (y + h / 2 - (mark.y + mark.height / 2));
   const local = leanMark(svgpath(sample.d).translate(-source.x, -source.y).scale(k).toString(), sample, body.slant, h);
-  return { d: tier.d + ' ' + svgpath(local).translate(x + shift, y).round(1).toString(),
+  return { d: tier.d + ' ' + sameDirection(svgpath(local).translate(x + shift, y).round(1).toString(), plainRoot.d),
     factor: Math.round(k / (standalone * rule.scale / source.height) * 100) / 100, top: Math.round(top), fits: top <= 1000 };
 }
 
@@ -243,6 +245,8 @@ export function composeVietnamese(glyphs, replace = () => false, { replaceHorn =
             const key = 'oOuU'.includes(root) ? root : /[oO]/u.test(root) ? 'o' : 'u';
             const reach = STD.horn.reach[key] * bounds.width, tip = STD.horn.tip[key] * body.xHeight;
             const right = bounds.x + bounds.width, rsb = original.advance - right;
+            // u có đuôi/chân serif chìa phải ở dưới (Times): độ vươn râu tính từ mép nét ở vùng nối, không từ khung chữ gồm cả đuôi.
+            const from = Math.min(right, edge + .08 * bounds.width);
             let placedHorn;
             // caseStrict: râu sửa tay trong Font Lab chỉ dùng cho cùng cỡ chữ (râu Ơ không gắn sang ư thường).
             const own = sample.byRoot && (sample.byRoot[root] || [...(isCap ? 'UO' : 'uo')].map(r => sample.byRoot[r]).find(Boolean)
@@ -258,8 +262,8 @@ export function composeVietnamese(glyphs, replace = () => false, { replaceHorn =
               const ballUp = ends.ball ? .7 * ends.ball.height : 0;
               // Độ vươn tính từ mép phải thân; chữ viết có nét nối chìa sang phải (u, o của Segoe Script) thì khung chữ rộng
               // hơn thân nhiều: râu không vươn quá 0.45 độ rộng chữ tính từ chỗ nối.
-              let hw = Math.min(right + reach - (edge - inset), .45 * bounds.width + inset), hh = Math.max(.6 * stem, bodyTop + tip - attachY - ballUp);
-              let footX = edge - inset, footY = attachY;
+              let hw = Math.min(from + reach - (edge - inset), .45 * bounds.width + inset), hh = Math.max(.6 * stem, bodyTop + tip - attachY - ballUp);
+              let footX = edge - inset, footY = attachY, blade = null;
               if (ends.terminal === 'blade') {
                 // Râu đầu vát (font chân vát sắc như Migra; người dùng 25/11/2026 đối chiếu font mẫu): ư và ơ dùng CÙNG một
                 // nét râu (Ư Ơ cũng vậy), chỉ khác chỗ gắn — không đo độ vươn từ khung chữ (khung u gồm cả đuôi chân phải
@@ -271,10 +275,12 @@ export function composeVietnamese(glyphs, replace = () => false, { replaceHorn =
                 footY = Math.min(edgeY, bodyTop - .6 * stem);
                 footX = edge - bite;
                 hh = bodyTop + rise - footY;
-                hw = .6 * (rise + .6 * stem) + bite;
+                hw = .72 * (rise + .6 * stem) + bite;
+                const hook = pickMark(glyphs, '\u0309', isCap, capMarks, () => (derived ??= deriveMarkSamples(glyphs).marks));
+                blade = hook?.d ? bladeHorn(hw, hh, 1.1 * meanStrokeWidth(hook.d), ends.footRatio, .9 * stem) : null;
               }
               const lean = d => body.slant ? svgpath(d).skewX(Math.atan(body.slant) * 180 / Math.PI).toString() : d;
-              const shape = hornShape(hw, hh, .9 * stem, ends.round, ends.endRatio, ends.footRatio ?? 1, ends);
+              const shape = blade || hornShape(hw, hh, .9 * stem, ends.round, ends.endRatio, ends.footRatio ?? 1, ends);
               let horn = sameDirection(lean(shape), original.d);
               if (ends.ball) {
                 // Giọt nước lấy nguyên từ đầu tay r. Ở r giọt nước rủ xuống cuối tay ngang; râu vươn lên nên lật dọc cho
@@ -346,7 +352,7 @@ export function composeVietnamese(glyphs, replace = () => false, { replaceHorn =
       const widthRule = isCap ? .7 : .8;   // mũ, trăng: kiểm độ rộng theo nguyên âm
       const items = stack.map(({ mark, sample, source }) => {
         const wide = mark === '̂' || mark === '̆';
-        const limit = bounds.width * (wide ? widthRule : 1.1) / source.width;
+        const limit = Math.max(mark === '̆' ? .85 : 0, bounds.width * (wide ? widthRule : 1.1) / source.width);
         return { mark, sample, source, scale: Math.min(sizeRule, limit) };
       });
       // Cả chồng dấu phải vừa chiều cao dòng (ascender 1000, chừa 20).
@@ -370,7 +376,9 @@ export function composeVietnamese(glyphs, replace = () => false, { replaceHorn =
       }
       fit = { factor: Math.round(factor * 100) / 100, gap: Math.round(gap), top: Math.round(y), fits: y <= 1000 };
     }
-    const entry = { char, d: paths.join(' '), advance, source: 'Ghép dấu', origin:'inferred', approved:false, locked:false, base,
+    // Dấu cùng chiều vẽ với thân: ngược chiều thì chỗ chồng bị khoét và family coi dấu là lòng chữ, làm đậm dính vào thân
+    // (lỗi 22/12/2026: trăng của Ă Ẳ dính đỉnh A từ Bold trở lên).
+    const entry = { char, d: paths.map((part, i) => i ? sameDirection(part, original.d) : part).join(' '), advance, source: 'Ghép dấu', origin:'inferred', approved:false, locked:false, base,
       ...(fit ? { markFit: fit } : {}),
       ...(useCompactHorn && char === horned ? { hornStyle: 'compact' } : {}) };
     result.push(entry); made.set(char, entry);
@@ -431,7 +439,7 @@ export function strokeAlong(points, width) {
     left.push([point[0] + nx, point[1] + ny]);
     right.push([point[0] - nx, point[1] - ny]);
   });
-  return polygon([...left, ...right.reverse()]);
+  return smoothShape(left, right.reverse());
 }
 
 // Làm phẳng outline thành polyline để đo (chạy được cả trong trình duyệt và node).
@@ -702,7 +710,8 @@ export function deriveMarkSamples(glyphs) {
 
   // Trăng: lưỡi liềm giữa hai cung tròn, đáy đậm nhất, hai đầu thon và cắt ngang bằng nhau, đối xứng.
   // Dùng cung tròn (không phải nửa elip) để mép trong không tự gập thành khấc ở hai đầu.
-  const breveT = t, breveHalf = .44 * W('breve'), breveH = Math.max(H('breve'), 1.5 * breveT), breveEnd = (.3 + .55 * taper) * breveT;   // nét đều: hai đầu gần bằng đáy
+  // Font hẹp, nét đậm (Sử Việt Kiêu Hùng): trăng rộng ít nhất 3.5 lần bề dày, hẹp hơn thì lòng trăng bít thành cục.
+  const breveT = t, breveHalf = Math.max(.44 * W('breve'), 1.75 * t), breveH = Math.max(H('breve'), 1.5 * breveT), breveEnd = (.3 + .55 * taper) * breveT;   // nét đều: hai đầu gần bằng đáy
   const outerR = (breveHalf ** 2 + breveH ** 2) / (2 * breveH);
   const innerHalf = breveHalf - breveEnd, innerH = breveH - breveT, innerR = (innerHalf ** 2 + innerH ** 2) / (2 * innerH);
   const arcPoints = (r, cy, half, steps, reverse) => {
@@ -710,7 +719,7 @@ export function deriveMarkSamples(glyphs) {
     for (let i = 0; i <= steps; i++) { const a = -end + 2 * end * i / steps; list.push([r * Math.sin(a), cy - r * Math.cos(a)]); }
     return reverse ? list.reverse() : list;
   };
-  add('̆', polygon([...arcPoints(outerR, outerR, breveHalf, 40, false), ...arcPoints(innerR, breveT + innerR, innerHalf, 40, true)]));
+  add('̆', smoothShape(arcPoints(outerR, outerR, breveHalf, 40, false), arcPoints(innerR, breveT + innerR, innerHalf, 40, true)));
 
   // Ngã: sóng một nhịp mềm. Bán kính cong của đường tâm luôn lớn hơn nửa độ dày nét
   // để mép không tự gập thành răng cưa (skill: giữ nhịp uốn và nét sạch).
@@ -822,7 +831,7 @@ export function deriveMarkSamples(glyphs) {
   // đúng giọt nước đó vào đầu râu; vuốt nhọn thì râu thon nhọn; đầu tròn (đo ở l, nét đơn) thì bo tròn; còn lại cắt bằng.
   // Độ thon theo độ tương phản như sắc/huyền: font thanh-đậm có râu thon dần, font nét đều có râu gần đều.
   const ends = hornEnds(glyphs, stem, taper);
-  add('̛', hornShape(.09 * oW + .45 * stem, .35 * xH, .9 * stem, ends.round, ends.endRatio, ends.footRatio ?? 1, ends));
+  add('̛', ends.terminal === 'blade' ? bladeHorn(.3 * xH, .35 * xH, 1.1 * meanStrokeWidth(marks.get('̉').d), ends.footRatio, .9 * stem) : hornShape(.09 * oW + .45 * stem, .35 * xH, .9 * stem, ends.round, ends.endRatio, ends.footRatio ?? 1, ends));
   marks.get('̛').hornEnd = ends;
   return { marks, stem, thickness: t };
 }
@@ -877,6 +886,9 @@ export function hornShape(width, height, thickness, round = false, endRatio = .8
     left.push([point[0] - dy / length * half, point[1] + dx / length * half]);
     right.push([point[0] + dy / length * half, point[1] - dx / length * half]);
   });
+  // Chân râu cong gắt: cạnh trong không được gấp ngược. Đầu cắt bằng thì hai mép cùng một độ cao.
+  if (!round && !cut) left.at(-1)[1] = right.at(-1)[1] = points.at(-1)[1];
+  left.splice(0, left.length, ...unfolded(left, points)); right.splice(0, right.length, ...unfolded(right, points));
   const cap = [];
   if (round) {
     const [ex, ey] = points.at(-1), [px, py] = points.at(-2), angle = Math.atan2(ey - py, ex - px);
@@ -884,7 +896,26 @@ export function hornShape(width, height, thickness, round = false, endRatio = .8
   }
   // Cạnh vát xiên: mép trong (phía thân chữ) dừng sớm hơn một đoạn cut, mép ngoài chạm đỉnh → mũi nhọn sắc.
   if (cut) left.splice(left.length - Math.max(1, Math.round(cut * 24)));
-  return polygon([...left, ...cap, ...right.reverse()]);
+  return cap.length ? smoothShape([...left, ...cap, ...right.reverse()]) : smoothShape(left, right.reverse());
+}
+// Râu của font đầu vát cùng một nét với móc hỏi (người dùng 22/12/2026: râu hình nêm thẳng cạnh móc hỏi cong trông như hai font):
+// cong phình ra phải như lưng móc, đầu trên đậm cắt vát, chân thu mảnh cắm vào thân. weight: bề dày trung bình của móc hỏi đang dùng.
+export function bladeHorn(width, height, weight, footRatio, limit) {
+  const ends = [[0, 0], [.62 * width, .1 * height], [1.02 * width, .52 * height], [.74 * width, height]];
+  const build = T => {
+    const points = Array.from({ length: 33 }, (_, i) => { const t = i / 32, u = 1 - t; return [0, 1].map(k => 3 * u * u * t * ends[1][k] + 3 * u * t * t * ends[2][k] + t ** 3 * ends[3][k]); });
+    const left = [], right = [];
+    points.forEach((p, i) => {
+      const a = points[Math.max(0, i - 1)], b = points[Math.min(32, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, s = i / 32;
+      const half = T / 2 * (footRatio + (1 - footRatio) * Math.sin(Math.min(1, s / .8) * Math.PI / 2));
+      left.push([p[0] - dy / l * half, p[1] + dx / l * half]); right.push([p[0] + dy / l * half, p[1] - dx / l * half]);
+    });
+    // Đầu vát như đầu móc hỏi: mép trong dừng sớm hơn mép ngoài.
+    left.splice(-3);
+    return smoothShape(left, right.reverse());
+  };
+  let T = weight * 1.4; for (let k = 0; k < 8; k++) { const mean = meanStrokeWidth(build(T)); if (!(mean > 0)) break; T = Math.min(limit, T * weight / mean); }
+  return build(T);
 }
 
 // Chiều của contour lớn nhất trong glyph: gạch phải cùng chiều để chỗ chồng lên thân được tô, không bị khoét.
@@ -919,7 +950,10 @@ function addBar(glyph, char, center, x0, x1, stem) {
 export function deriveBarredD(glyphs, stem = measureStem(glyphs)) {
   const result = [];
   const upper = glyphs.get('D'), lower = glyphs.get('d');
-  if (upper?.d) {
+  // Ð (U+00D0) có sẵn trong hầu hết font Latin và trùng hình với Đ: dùng đúng nét nhà thiết kế.
+  const eth = glyphs.get('Ð');
+  if (eth?.d && eth.source === 'Font gốc' && upper?.d) result.push({ ...eth, char: 'Đ', source: 'Dựng từ nét chữ', origin: 'inferred', approved: false, locked: false, base: 'D' });
+  else if (upper?.d) {
     const b = glyphBounds(upper);
     result.push(addBar(upper, 'Đ', b.y + b.height * .47, b.x - .55 * stem, b.x + stem + Math.min(b.width * .3, 1.4 * stem), stem));
   }
@@ -927,7 +961,7 @@ export function deriveBarredD(glyphs, stem = measureStem(glyphs)) {
     const b = glyphBounds(lower), o = glyphs.get('o');
     const xHeight = o?.d ? glyphBounds(o).y + glyphBounds(o).height : b.y + b.height * .75;
     const right = b.x + b.width;
-    result.push(addBar(lower, 'đ', (xHeight + b.y + b.height) / 2, right - stem - Math.min(b.width * .35, 1.4 * stem), right + .45 * stem, stem));
+    result.push(addBar(lower, 'đ', (xHeight + b.y + b.height) / 2, right - stem - Math.min(b.width * .36, 2 * stem), right + .55 * stem, stem));
   }
   return result;
 }
@@ -982,8 +1016,18 @@ export function rightEdgeAt(d, y) {
 // Đảo chiều đa giác dấu nếu ngược chiều contour ngoài của thân, để phần chồng lên thân được tô liền.
 export function sameDirection(markD, bodyD) {
   if (outerDirection(markD) === outerDirection(bodyD)) return markD;
-  const points = svgpath(markD).abs().segments.filter(([c]) => c === 'M' || c === 'L').map(([, x, y]) => [x, y]);
-  return polygon(points.reverse());
+  return reversePath(markD);
+}
+// Đảo chiều vẽ của từng contour, giữ nguyên đường cong (lỗi 22/12/2026: chỉ giữ điểm M, L nên râu cong mất hình ở font OTF).
+export function reversePath(d) {
+  const contours = []; let at = [0, 0], start = at;
+  for (const s of svgpath(d).abs().unshort().unarc().segments) {
+    if (s[0] === 'M') { start = at = [s[1], s[2]]; contours.push([]); continue; }
+    const to = s[0] === 'Z' ? start : s[0] === 'H' ? [s[1], at[1]] : s[0] === 'V' ? [at[0], s[1]] : s.slice(-2);
+    if (s[0] !== 'Z' || Math.hypot(to[0] - at[0], to[1] - at[1]) > .01) contours.at(-1)?.push({ from: at, to, mid: s[0] === 'C' ? [s.slice(1, 3), s.slice(3, 5)] : s[0] === 'Q' ? [s.slice(1, 3)] : [] });
+    at = to;
+  }
+  return contours.filter(list => list.length).map(list => 'M' + list.at(-1).to.join(' ') + ' ' + list.reverse().map(({ from, mid }) => (mid.length === 2 ? 'C' : mid.length ? 'Q' : 'L') + [...mid].reverse().concat([from]).map(p => p.join(' ')).join(' ')).join(' ') + ' Z').join(' ');
 }
 
 // Dấu mẫu lấy từ chính chữ có dấu đã tách từ ảnh (người dùng vẽ, ví dụ hỏi ở ẩ/ỏ, mũ ở ê): tách phần dấu (contour nằm hẳn

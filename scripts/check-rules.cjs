@@ -21,11 +21,11 @@ const home = process.env.USERPROFILE || process.env.HOME || '';
 const fonts = [
   { name: 'Arial', file: 'C:/Windows/Fonts/arial.ttf' },
   { name: 'Sử Việt Kiêu Hùng', file: path.join(home, 'Downloads', 'Sử Việt Kiêu Hùng.ttf'),
-    feasible: ['Thin', 'ExtraLight', 'Light', 'Regular', 'Medium'], infeasible: ['SemiBold', 'Bold', 'ExtraBold', 'Black'], family: ['Light', 'Medium'] },
+    feasible: ['Thin', 'ExtraLight', 'Light', 'Regular', 'Medium', 'SemiBold', 'Bold'], infeasible: ['Black'], family: ['Light', 'Medium'] },
   { name: 'UTM Bebas', file: path.join(home, 'AppData/Local/Microsoft/Windows/Fonts/UTM Bebas.ttf'),
-    feasible: ['ExtraLight', 'Light', 'Regular', 'Medium', 'SemiBold', 'Bold'], infeasible: ['Thin', 'ExtraBold', 'Black'], family: ['Light'] },
+    feasible: ['Light', 'Regular', 'Medium', 'SemiBold', 'Bold'], infeasible: ['Thin', 'ExtraLight', 'Black'], family: ['Light'] },
   // Migra Extralight đã Việt hóa của người dùng (chỉ đo trên máy, không commit): ExtraBold từng mất mũ của ổ ẩ.
-  { name: 'Migra Việt hóa', file: path.join(home, 'Downloads', 'migra-vn', 'migra-vn-extralight.ttf'), baseWeight: 200, familyOnly: true, family: ['ExtraBold'] },
+  { name: 'Migra Việt hóa', file: path.join(home, 'Downloads', 'migra-vn', 'migra-vn-extralight.ttf'), baseWeight: 200, familyOnly: true, family: ['Medium'] },
 ];
 // Dấu trên của chữ có dấu: số contour nằm hẳn trên đỉnh chữ gốc và khoảng hở dấu–thân (đơn vị 1000 em).
 function upperMarks(f, char) {
@@ -241,7 +241,8 @@ const record = (name, buf) => ({ id: 1, name, filename: name + '.ttf', blob: { a
   // (khoảng tới phía viền đối diện), lấy mức 10% / 90%.
   {
     const spread = d => {
-      const pts = []; svgpath(d).abs().iterate(seg => { if (seg.length >= 3) pts.push([seg[seg.length - 2], seg[seg.length - 1]]); });
+      const pts = []; svgpath(d).abs().iterate((seg, _, x, y) => {   // rải điểm dọc đường cong và cạnh thẳng, kẻo dấu ít điểm neo đo sai
+        if (seg[0] === 'M') pts.push([seg[1], seg[2]]); else if (seg.length >= 3) for (let t = .125; t <= 1; t += .125) { let q = [[x, y]]; for (let i = 1; i < seg.length; i += 2) q.push([seg[i], seg[i + 1]]); while (q.length > 1) q = q.slice(1).map((p, i) => [q[i][0] + (p[0] - q[i][0]) * t, q[i][1] + (p[1] - q[i][1]) * t]); if (Math.hypot(q[0][0] - pts.at(-1)[0], q[0][1] - pts.at(-1)[1]) > 1) pts.push(q[0]); } });
       const n = pts.length, w = [];
       for (let i = 0; i < n; i++) {
         let m = Infinity;
@@ -323,6 +324,43 @@ const record = (name, buf) => ({ id: 1, name, filename: name + '.ttf', blob: { a
     }
     assert.ok(!mayBeXuongMade('À') && !mayBeXuongMade('á') && mayBeXuongMade('ở') && mayBeXuongMade('Ơ'), 'chữ Latin có dấu là nét nhà thiết kế');
     done.push('soát vị trí dấu từng chữ (' + [...found.keys()].join(' ') + ' lệch)');
+  }
+  // 12. Dấu và râu cùng một nét, viền ít điểm neo, khoảng cách theo chữ gốc; độ đậm theo tỷ lệ (người dùng 22/12/2026).
+  {
+    const { checkRules } = moduleFor('rule-check', 'site/rule-check.js');
+    for (const file of ['times', 'arialbd', 'segoeui']) {
+      if (!fs.existsSync(`C:/Windows/Fonts/${file}.ttf`)) continue;
+      const g = glyphMap(parse(fs.readFileSync(`C:/Windows/Fonts/${file}.ttf`)), 'Font gốc');
+      for (const c of [...g.keys()]) if (c.normalize('NFD').length > 1 || 'ơưƠƯ'.includes(c) || /\p{M}/u.test(c)) g.delete(c);
+      const derived = deriveMarkSamples(g); for (const [c, m] of derived.marks || derived) g.set(c, m);
+      for (const x of composeVietnamese(g)) g.set(x.char, x);
+      const row = (map, id) => checkRules(map).rows.find(r => r.id === id);
+      for (const id of ['mark-sync', 'spacing']) assert.equal(row(g, id).status, 'pass', `${file}: ${id} ${JSON.stringify(row(g, id).issues.slice(0, 4))}`);
+      {
+        // Đ đ của bước Việt hóa: gạch cùng chiều với thân, gạch đ không vươn quá mép trái chữ.
+        const { importAccentSamples } = moduleFor('font-import-rules', 'site/font-import.js'), { outerDirection } = moduleFor('vietnamese-rules', 'site/vietnamese.js');
+        const plain = new Map([...g].filter(([c]) => !'Đđ'.includes(c))); importAccentSamples(plain);
+        const flipped = moduleFor('vietnamese-rules', 'site/vietnamese.js').reversePath(g.get('̛').d);
+        assert.equal(outerDirection(flipped), -outerDirection(g.get('̛').d), 'đảo chiều phải đổi chiều');
+        assert.ok(Math.abs(glyphBounds({ d: flipped }).width - glyphBounds(g.get('̛')).width) < .5 && /C/.test(flipped), 'đảo chiều phải giữ nguyên hình và đường cong');
+        for (const c of 'ăằĂẴảở') for (const p of g.get(c).d.split(/(?=M)/).filter(p => p.trim()).slice(-1)) if (g.get(c).source === 'Ghép dấu') assert.equal(outerDirection(p), outerDirection(g.get(c.normalize('NFD')[0]).d), file + ': dấu của ' + c + ' phải cùng chiều với thân');
+        // Phẩy, chấm phẩy dựng từ nét cong: đuôi còn nguyên, không co lại thành dấu chấm.
+        { const { deriveSymbols } = moduleFor('derive-symbols-rules', 'site/derive-symbols.js'); const bare = new Map([...g].filter(([c]) => !',;'.includes(c))), comma = deriveSymbols(bare).find(x => x.char === ','); if (comma) { const b = glyphBounds(comma), dot = glyphBounds(g.get('.')); assert.ok(b.height > 1.3 * dot.height, file + ': dấu phẩy mất đuôi'); } }
+        const bar = plain.get('đ').d.split(/(?=M)/).filter(p => p.trim()).at(-1);
+        assert.equal(outerDirection(bar), outerDirection(plain.get('d').d), file + ': gạch đ phải cùng chiều với thân');
+        assert.ok(glyphBounds({ d: bar }).x > glyphBounds(plain.get('d')).x + 40, file + ': gạch đ không được dài quá mép trái chữ');
+      }
+      const horn = g.get('̛'), wide = g.get('ế');
+      const fat = new Map(g).set('̛', { ...horn, d: svgpath(horn.d).scale(2.4).toString() });
+      assert.ok(row(fat, 'mark-sync').issues.some(i => i.char === '̛'), file + ': râu dày gấp 2.4 lần hỏi phải bị báo');
+      assert.ok(row(new Map(g).set('ế', { ...wide, advance: wide.advance + 60 }), 'spacing').issues.some(i => i.char === 'ế'), file + ': ế rộng hơn e 60 phải bị báo');
+    }
+    const { targetStems, acceptedRatio } = moduleFor('stem-ratio', 'site/stem-ratio.js');
+    const steps = [100, 200, 300, 400, 500, 600, 700, 800, 900].map(w => targetStems(80, 400, w, 700)[0]);
+    assert.ok(steps.every((v, i) => !i || v > steps[i - 1]), 'độ đậm phải tăng dần: ' + steps.map(Math.round));
+    assert.ok(steps[8] <= .34 * 700, 'nét Black không quá 1/3 chiều cao chữ hoa');
+    const [low, high] = acceptedRatio(80, 400, 700, 700); assert.ok(122 / 80 > 1 && 106 / 80 < low && high > 1.6, 'Bold nhẹ như SemiBold phải bị cổng chặn');
+    done.push('dấu và râu cùng nét, khoảng cách theo chữ gốc, độ đậm theo tỷ lệ');
   }
   console.log('PASS: bảng quy tắc skill —', done.join('; '));
 })().catch(error => { console.error(error); process.exit(1); });

@@ -27,6 +27,11 @@ Chạy trong lúc tạo family, đo trên file cuối:
 - **Không mất bộ phận:** gạch Đ đ, thanh ngang t f, râu ơ ư còn đủ mực.
 - **Dấu không tan, không dính thân:** đủ số dấu, mỗi dấu còn ít nhất 30% mực gốc.
 - **Dấu câu, ký hiệu mảnh theo chữ:** từng hàng cắt ngang phải đổi độ dày cùng tỷ lệ với nét thân; không có cục vá ở đầu nét, lỗ kim không được nở.
+- **Đúng độ đậm** (`weight`): nét H nằm trong khoảng tỷ lệ của tên kiểu (bảng ở SKILL.md, Tạo family). Segoe Bold sinh ra nhẹ như SemiBold từng lọt cổng.
+- **Đúng chiều cao** (`height`): chữ hoa lệch ≤ 2%, x-height ≤ 5% so với bản gốc.
+- **Khe** (`slit`): lòng chữ khép còn dưới 0.15 nét thân thì in ra sẽ bít. **Cục mực** (`clot`): chỗ dày nhất của chữ không mảnh đi cùng nét.
+- **Dấu đều nhau** (`heavy-mark`): kiểu mảnh không có dấu nào dày hơn 1.35 lần mức chung của các dấu (trừ dấu nặng).
+- Ngưỡng hiệu chỉnh trên family của nhà thiết kế (Segoe, Arial, Calibri, Times…): font thật phải qua được gần hết, kẻo cổng báo oan.
 - **Đủ bộ phận:** `?` `!` `i` `j` có chấm rời, `:` `;` `=` `“` `”` hai mảnh, `%` ba mảnh. Font viết tay có thể cố ý nối nên Xưởng chỉ nhắc; `npm run release` thì chặn.
 - **Lỗ kim, khe hẹp trong nét** do dò ảnh: nhắc.
 

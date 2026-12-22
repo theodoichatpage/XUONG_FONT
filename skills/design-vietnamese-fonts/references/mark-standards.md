@@ -166,10 +166,14 @@ Dấu dựng từ nét phải mang **đầu nét, độ thon và góc nét của
 
 **Râu dựng theo đầu nét:**
 - Giọt nước: thân râu dựng theo chuẩn đo (vươn, cao, nối như mục Râu ơ ư), đầu râu gắn **đúng giọt nước lấy từ đầu tay r** của font, lật dọc cho bầu giọt ở trên (ở r giọt nước rủ xuống cuối tay ngang, râu thì vươn lên). Đỉnh giọt chạm độ cao đầu râu chuẩn.
+- **Dấu và râu cùng một nét** (người dùng 22/12/2026: râu ơ của Migra là nêm thẳng cạnh móc hỏi cong, trông như hai font). Ở font đầu vát, râu vẽ bằng cùng nét cong với lưng móc hỏi (`bladeHorn`): phình ra phải, đầu trên đậm cắt vát, chân mảnh; bề dày trung bình = 1.1 × móc hỏi đang dùng. Các dấu Xưởng dựng (râu, hỏi, ngã, sắc, huyền) dày lệch nhau không quá 0.5 lần mức giữa (quy tắc `mark-sync`).
+- **Viền là đường cong ít điểm neo** (`site/curve-fit.js`), không phải chuỗi mẩu thẳng: râu khoảng 8, hỏi, ngã khoảng 16 điểm; quá 40 là lệch.
+- Độ vươn râu ư tính từ mép nét ở vùng nối, không từ khung chữ gồm cả đuôi chân phải (Times: râu từng dài quá).
+- Trăng rộng ít nhất 3.5 lần bề dày nét của nó: font hẹp từng có trăng bít thành cục.
 - Mũi vát sắc: râu **đầu vát** — **đầu trên đậm, chân thanh**, như nét vát của chính font (người dùng 25/11/2026, đối chiếu font mẫu có ư ơ đạt chuẩn):
   - Chân mảnh bằng nét mảnh của font (max(0.25, thon) × bề dày, thon theo độ tương phản), dày đều dần tới đầu trên bằng nét đậm (0.9 nét thân).
   - Đầu trên **cắt vát chéo** theo hướng nét (mép trong dừng sớm hơn mép ngoài một chút). Không cắt ngang, không vuốt nhọn thành mũi kim ("nhọn hoắt là vector trẻ con vẽ"), không bo tròn.
-  - Râu xiên dốc lên phải, uốn chữ S rất nhẹ; chiều ngang = 0.6 × chiều cao. Không chạy ngang rồi mới cong lên, không kéo dài.
+  - Râu cong theo lưng móc hỏi, đầu hơi quặp vào. Không thẳng như nêm, không chạy ngang rồi mới cong lên, không kéo dài.
   - **ư và ơ dùng cùng một nét râu** (Ư và Ơ cũng vậy), chỉ khác chỗ gắn. Đầu râu cao hơn đỉnh thân 0.24 x-height (hoa 0.17), cùng độ cao ở ư và ơ. Không đo độ vươn từ khung chữ: khung u gồm cả đuôi chân phải nên râu ư thành dài hơn râu ơ (lỗi 25/11/2026).
   - Chân râu vẫn theo mục Chỗ nối râu: mép phải xa nhất của vùng trên (vai phải o, mép thân u).
 - Đầu tròn: bo tròn. Thường: cắt bằng.

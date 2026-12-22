@@ -109,6 +109,9 @@ async function addFont(record) {
         const sameName = request.result.find(item => item.name === record.name);
         // Một tên chỉ có một mục: kiểu do Tạo family sinh ra không chèn thêm mục trùng tên với font bạn đã lưu.
         if (record.generatedFrom != null && sameName && sameName.generatedFrom == null) { result = { id: sameName.id, duplicate: true, kept: true }; return; }
+        // Bản nháp tự sinh không bao giờ đè lên kiểu đã được sửa tay (có thể vừa sửa ở tab khác).
+        const taken = record.draft && !record.manualChars?.length && request.result.find(item => item.manualChars?.length && (item.name === record.name || (item.family === record.family && identifyFamilyStyle(item) === identifyFamilyStyle(record))));
+        if (taken) { result = { id: taken.id, duplicate: true, kept: true }; return; }
         const previous = record.prefixOnly ? sameName : record.generatedFrom != null
           ? sameName || request.result.find(item => item.generatedFrom != null && item.family === record.family && identifyFamilyStyle(item) === identifyFamilyStyle(record))
           : isHungFont(record) ? request.result.findLast(isHungFont) : undefined;
@@ -235,7 +238,7 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
       if (other.id === record.id) continue;
       let font; try { font = await read(other.blob); } catch { continue; }
       const its = about(font);
-      if (its.family === own.family && its.weight === 400 && !its.italic) return compareStyle(font, styled).problems.map(p => p.chars + ': ' + p.message);
+      if (its.family === own.family && its.weight === 400 && !its.italic) return compareStyle(font, styled, { from: 400, to: own.weight }).problems.map(p => p.chars + ': ' + p.message);
     }
     status.textContent = 'Chưa so được nét với kiểu Regular: Bộ sưu tập không có Regular cùng họ với “' + record.name + '”.';
     return [];
@@ -616,7 +619,14 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
         status.textContent = 'Font đã có tiếng Việt: chỉ thêm tiền tố XFVN, không ghép lại dấu. Đã tạo ' + targets.length + ' bản: ' + targets.map(item => 'XFVN - ' + item.name).join(', ') + '.';
         return;
       }
-      if (await vietnamize(record)) { editingRecord = undefined; selectTab(false); }
+      const before = getCurrentFont();
+      if (!(await vietnamize(record))) return;
+      editingRecord = undefined; selectTab(false);
+      // Lưu luôn bản Việt hóa để bấm Tạo family trọn bộ được ngay. Đã có bản cùng tên (có thể mang chữ sửa tay) thì không đè.
+      let made; for (let i = 0; i < 100 && !made; i++) { await new Promise(done => setTimeout(done, 200)); const now = getCurrentFont(); if (now && now !== before) made = now; }
+      const taken = made && (await accessFonts('readonly', store => store.getAll())).some(item => item.name === made.name), note = $('status');
+      if (made && !taken) { const { id } = await addFont(made); await refresh(id); }
+      if (note) note.textContent += !made ? ' Chưa lưu vào Bộ sưu tập: bấm Lưu font đang làm.' : taken ? ' Bộ sưu tập đã có ' + made.name + ' nên chưa lưu đè; muốn thay thì bấm Lưu font đang làm.' : ' Đã lưu ' + made.name + ' vào Bộ sưu tập; xem ưng thì sang đó bấm Tạo family trọn bộ.';
     });
   });
 
@@ -693,7 +703,7 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
     if (familyRunning) return;
     picker.querySelectorAll('input').forEach(input => { input.checked = !input.dataset.occupied && !input.dataset.infeasible && condition(input); }); updateFamilyCount();
   });
-  $('collection-family-open').addEventListener('click', () => {
+  async function openFamily() {
     if (working || familyRunning) return;
     familyRecord = records.find(record => record.id === selectedId);
     if (!familyRecord) return;
@@ -712,9 +722,18 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
     });
     updateFamilyCount();
     familyDialog.hidden = false;
-    checkFeasibility();
+    const checked = checkFeasibility();
     $('family-title').focus();
     familyDialog.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    return checked;
+  }
+  $('collection-family-open').addEventListener('click', openFamily);
+  // Một nút: kiểm kiểu nào font gốc làm được, chọn hết kiểu chưa có (đứng và nghiêng) rồi tạo luôn.
+  $('collection-family-all').addEventListener('click', async () => {
+    if (working || familyRunning) return;
+    await openFamily();
+    if (!familyRecord || familyRunning || familyDialog.hidden) return;   // đã đóng trong lúc kiểm thì thôi
+    $('family-select-all').click(); $('family-create').click();
   });
   $('family-close').addEventListener('click', () => {
     if (familyRunning) return;
@@ -789,7 +808,7 @@ export function setupFontCollection(getCurrentFont, vietnamize, assess) {
         const actions = document.createElement('div'); actions.className = 'tool-row'; actions.append(link,editButton,savedLabel);
         row.append(label,auditLine,proof,actions); $('family-results').append(row);
         $('family-status').textContent = 'Đã hoàn tất ' + savedCount + ' / ' + styles.length + ': ' + result.style + '.';
-      }, { existingStyles, baseWeight: anchor.weight, angle: Number($('family-italic-angle').value), onError: (style, error) => { failures.push(style + ': ' + error.message); } });
+      }, { existingStyles, baseWeight: anchor.weight, masters: (groups.find(group => group.family === familyRecord.family)?.members || []).filter(item => item.id !== sourceId && !item.generatedFrom && !item.quality && !identifyFamilyStyle(item).endsWith(' Italic')).map(item => ({ blob: item.blob, weight: familyStyles.find(style => style.style === identifyFamilyStyle(item))?.weight })).filter(item => item.weight), angle: Number($('family-italic-angle').value), onError: (style, error) => { failures.push(style + ': ' + error.message); } });
       await refresh(familyRecord.id);
       $('family-status').textContent = 'Hoàn tất ' + savedCount + ' / ' + styles.length + ' kiểu trong family ' + familyRecord.family + '.' + (failures.length ? '\nChưa tạo được: ' + failures.join('\n') : ' Các bản nháp đã qua kiểm glyph và metadata; còn cần duyệt dấu, lòng chữ, khoảng cách và ứng dụng thực tế.');
     } catch (error) {
