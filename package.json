@@ -19,6 +19,7 @@
     "audit:rules": "node scripts/audit-rules.cjs",
     "check:corners": "node scripts/check-sharp-corners.cjs && node scripts/check-sharp-reference.cjs",
     "check:rules": "node scripts/check-rules.cjs",
+    "check:symbols": "node scripts/check-symbols.cjs",
     "check:release": "node scripts/check-release.cjs",
     "release": "node scripts/release-font.cjs"
   },

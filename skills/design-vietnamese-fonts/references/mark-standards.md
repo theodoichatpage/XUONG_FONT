@@ -116,7 +116,7 @@ Quy tắc Xưởng dùng: độ thon sắc/huyền = 1.1 × tương phản − 0
 - Tương phản trên 0.9 (nét đều) thì giữ nét đều.
 - Kiểm: `npm run check:rules` mục 10 (hỏi dựng của Times, Migra Extralight: mảnh/đậm ≤ 0.7 và dày trung bình 0.75–1.3 lần đích; Arial ≥ 0.6) và `npm run check:marks` (cỡ, bề dày, đỉnh cụm hai tầng so với dấu gốc 20 font).
 
-**Ký tự đặc biệt Xưởng dựng** (`site/derive-symbols.js`) đi theo cùng kiểu nét (người dùng 25/11/2026): font thanh-đậm (tương phản < 0.5) thì nét ngang của - _ = + < > #, gạch dọc của $ và gạch dưới của ₫ bằng nét mảnh của font (tương phản × nét thân, ít nhất 0.3); ngoặc ( ) { } mảnh hai đầu, đậm giữa; vòng của % đậm hai bên, mảnh ở đỉnh và đáy. ~ và ^ lấy từ dấu ngã và dấu mũ nên đã theo kiểu nét. Font nét đều và sans giữ nét gần đều như cũ (gạch nối 0.82 nét thân).
+**Ký tự đặc biệt Xưởng dựng** (`site/derive-symbols.js`) đi theo cùng kiểu nét (người dùng 25/11/2026): font thanh-đậm (tương phản < 0.5) thì nét ngang của - _ = + < > #, gạch dọc của $ và gạch dưới của ₫ bằng nét mảnh của font (tương phản × nét thân, ít nhất 0.3); ngoặc ( ) { } mảnh hai đầu, đậm giữa; vòng của % đậm hai bên, mảnh ở đỉnh và đáy. ~ và ^ lấy từ dấu ngã và dấu mũ nên đã theo kiểu nét. Font nét đều và sans giữ nét gần đều như cũ (gạch nối 0.82 nét thân). Riêng `&` và `@` có chuẩn riêng: [ký hiệu & và @](complex-symbols.md).
 
 **Dấu mẫu cũ trong dự án:** dấu Xưởng dựng từ nét (chưa khóa, chưa duyệt) được dựng lại khi bấm Hoàn thiện nếu quy tắc nay cho hình khác; kết quả đo đầu râu lưu kèm dấu râu có số phiên bản, khác phiên bản thì đo lại khi ghép (lỗi 25/11/2026: dấu Migra dựng khi còn đo nhầm tương phản vẫn nét đều, râu vẫn dài sau Hoàn thiện).
 

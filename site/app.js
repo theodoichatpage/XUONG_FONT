@@ -1791,6 +1791,7 @@ $('derive-marks').addEventListener('click', () => {
     + ` và ghép ${generated.length} chữ có dấu.` + ruleReport
     + (letters.length ? ` Dựng ${letters.length} chữ cái còn thiếu từ bộ phận chữ đã có: ${letters.map(g => g.char + '←' + g.derivedFrom).join(' ')}.` : '')
     + (symbols.length ? ` Dựng thêm ${symbols.length} dấu câu, ký hiệu còn thiếu: ${symbols.map(g => g.char).join(' ')}.` : '')
+    + (symbols.skipped.length ? ' Chưa dựng được ' + symbols.skipped.map(x => x.char + ' (' + x.reason + ')').join(', ') + '.' : '')
     + auditMessage(auditMarks(glyphs, { slant: measureSlant(glyphs) }))
     + ' Đây là nét suy luận: hãy xem lại trong Thử tiêu đề, chỉnh bằng Chỉnh dấu hoặc thay bằng ảnh bảng dấu nếu có.'
     // SKILL.md (Bảng quy tắc): sau mọi thao tác dựng, sửa những gì sửa được an toàn trên chữ vừa dựng rồi đối chiếu cả bảng
@@ -2365,7 +2366,7 @@ async function fixByRules() {
       || (glyphs.get(char)?.source === 'Ghép dấu' && [...char.normalize('NFD')].some(mark => markChanged.has(mark))),
       { requireReferenceMarks: [...glyphs.values()].some(g => g.origin === 'direct') }) : [];
     for (const glyph of generated) next.set(glyph.char, glyph);
-    const symbols = deriveSymbols(next).filter(glyph => !real(glyphs.get(glyph.char)) && !(glyphs.get(glyph.char)?.d && glyphs.get(glyph.char).source !== 'Dựng từ nét chữ'));
+    const derivedSymbols = deriveSymbols(next), symbols = derivedSymbols.filter(glyph => !real(glyphs.get(glyph.char)) && !(glyphs.get(glyph.char)?.d && glyphs.get(glyph.char).source !== 'Dựng từ nét chữ'));
     for (const glyph of symbols) next.set(glyph.char, glyph);
     await smooth(symbols.map(g => next.get(g.char)).filter(smoothable));
     // Cỡ dấu câu theo chấm chữ i của chính font (cả dấu câu theo ảnh; font vẽ sẵn giữ nguyên).
@@ -2403,7 +2404,7 @@ async function fixByRules() {
       newSymbols.length && 'dựng ' + newSymbols.length + ' dấu câu, ký tự (' + list(newSymbols) + ')',
     ].filter(Boolean);
     const tail = (rough.length ? ' Còn lỗi viền/đường cong sau khi nắn (cần chỉnh tay hoặc thay ảnh): ' + list([...new Set(rough)]) + '.' : '') + (heights.held.length ? ' Lệch lớn, coi là cố ý nên giữ: ' + list(heights.held) + '.' : '')
-      + (missing.length ? ' CẦN ẢNH MẪU (Xưởng không tự dựng được): ' + list(missing) + '.' : ' Đủ bộ ký tự.')
+      + (missing.length ? ' CẦN ẢNH MẪU (Xưởng không tự dựng được): ' + list(missing.map(char => { const why = derivedSymbols.skipped.find(x => x.char === char); return why ? char + ' (' + why.reason + ')' : char; })) + '.' : ' Đủ bộ ký tự.')
       + (kerned ? ' Kerning ' + kerned + ' cặp tiếng Việt được tính khi xuất.' : importedMetrics ? ' Font mở từ Bộ sưu tập: giữ nguyên kerning đã lưu.' : '')
       + (importedMetrics && !own ? ' Font của nhà thiết kế khác: chỉ sửa chữ Xưởng ghép/dựng, giữ nguyên nét gốc.' : '')
       + (before?.checked ? ' Trước khi sửa: đạt ' + before.passed + '/' + before.checked + ' chỉ số.' : '')

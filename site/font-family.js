@@ -16,6 +16,7 @@ const { finishFont } = require('../src/finish-font');
 import { compareStyle, measureStyle } from './style-evenness.js';
 import { targetStems, stemBetween } from './stem-ratio.js';
 import { collisionKerning, mergeKerning } from './collision-kerning.js';
+import { deriveComplexSymbols, isDerivedSymbol } from './complex-symbols.js';
 import { balanceEntries, fontEntries, leanOf } from './stem-balance.js';
 
 // Chữ Việt có dấu (trừ râu ơ ư và Đ đ vốn liền thân).
@@ -1044,7 +1045,7 @@ export async function createFontFamily(record, chosen, text, onResult, options =
   const kerning = kerningByChar(source, original, indexChars);
   const targets = missingFamilyStyles(chosen, options.existingStyles || []).map(style => familyStyles.find(item => item.style === style));
   if (targets.some(item => !item)) throw new Error('Kiểu family không hợp lệ.');
-  let sourceMeasure;
+  let sourceMeasure, derivedSigns;
   const squash = strokeSquash(source), xGlyph = source.charToGlyph('x'), zones = { cap: capHeight, x: xGlyph?.index ? xGlyph.getBoundingBox().y2 : capHeight * .7 }, plans = new Map();
   // Bản gốc khác cùng họ (đứng, không phải bản nháp Xưởng sinh): dùng để nội suy khi khớp điểm.
   const masters = [];
@@ -1157,6 +1158,15 @@ export async function createFontFamily(record, chosen, text, onResult, options =
       const finals = upright.map((entry, i) => recomposed.get(i) || entry), entries = finals.map((entry, i) => ({ chars: (codePointsByGlyph.get(i) || []).map(code => String.fromCodePoint(code)), path: entry.path, advance: entry.advance }));
       balanceEntries(entries, { em: upm, thin: weight < 400 });
       entries.forEach((entry, i) => { if (entry.path === finals[i].path) return; const path = new opentype.Path(); path.commands = entry.path.commands; Object.assign(finals[i], { path, advance: entry.advance }); });
+    }
+    // & và @ do Xưởng dựng: dựng lại từ nét của chính kiểu này (đúng tỷ lệ vành, nét chéo theo độ đậm) thay vì nới/thu nét bản gốc.
+    if (amount) {
+      const mapOf = list => { const map = new Map(); list.forEach((entry, i) => { for (const code of codePointsByGlyph.get(i) || []) if (entry.path?.commands?.length) map.set(String.fromCodePoint(code), { d: toD(entry.path, upm), advance: entry.advance * 1000 / upm }); }); return map; };
+      derivedSigns ??= (map => ['&', '@'].filter(char => map.has(char) && isDerivedSymbol(char, map)))(mapOf(upright.map((entry, i) => ({ path: source.glyphs.get(i).path, advance: source.glyphs.get(i).advanceWidth }))));
+      if (derivedSigns.length) {
+        const signs = deriveComplexSymbols(mapOf(upright.map((entry, i) => recomposed.get(i) || entry)), derivedSigns).glyphs;
+        for (const { char, d, advance } of signs) { const i = source.charToGlyphIndex(char), path = fromD(d, upm); Object.assign(recomposed.get(i) || upright[i], { path, advance: advance * upm / 1000 }); keptChars.delete(char); const at = keptOriginal.indexOf(i); if (at >= 0) keptOriginal.splice(at, 1); }
+      }
     }
     // Tự đối chiếu quy tắc skill trên kiểu vừa sinh (dạng đứng, thang 1000): mọi chữ đều do Xưởng biến đổi nên chấm hết.
     const auditMap = new Map();
