@@ -28,6 +28,7 @@ Soát lần cuối: 25/11/2026. Mỗi dòng: quy tắc, nơi Xưởng thực hi�
 | Độ tương phản đo theo pháp tuyến nét o (đúng cả font trục nét nghiêng như Migra) | mark-standards Nét đều hay thanh-đậm | Có (25/11/2026); check:rules mục 8, check:marks |
 | Độ thon theo độ tương phản (sắc/huyền, mũ, ngã, hỏi, râu) | mark-standards Nét đều hay thanh-đậm | Có |
 | Đầu nét: râu theo đầu tay r (giọt nước; mũi vát sắc → râu đầu vát: chân thanh, đầu trên đậm cắt chéo, xiên dốc, ư ơ cùng một nét râu) và đầu l (tròn, nét đơn) | mark-standards Kiểu đầu nét | Có (25/11/2026); check:rules mục 7, 8 |
+| & và @: dáng, nét, lòng, khoảng cách, khi nào bỏ qua; family dựng lại theo từng kiểu | complex-symbols | Có (23/12/2026, `complex-symbols.js`); check:symbols |
 | Ký tự đặc biệt theo kiểu nét (thanh-đậm: nét ngang mảnh, ngoặc thon hai đầu, % thanh-đậm; nét đều giữ đều) | mark-standards Nét đều hay thanh-đậm | Có (25/11/2026, `derive-symbols.js`); check:rules mục 8 |
 | Hoàn thiện dựng lại dấu Xưởng dựng từ nét (chưa khóa, chưa duyệt) khi quy tắc cho hình khác; đầu râu lưu có phiên bản | mark-standards Nét đều hay thanh-đậm | Có (25/11/2026); check:rules mục 8 |
 | Râu: độ vươn, độ cao đầu, chỗ nối, advance lấn lề phải | mark-standards Râu ơ ư | Có; check:rules, compare-horn-spacing |
@@ -97,7 +98,7 @@ Soát lần cuối: 25/11/2026. Mỗi dòng: quy tắc, nơi Xưởng thực hi�
 | Lòng chữ không khép thành khe, không cục mực, dấu mảnh đều | release-gate lớp 2; `site/style-evenness.js` | Chặn |
 | Râu, hỏi, ngã, sắc cùng độ đậm, viền ít điểm neo | mark-standards (Dấu và râu cùng một nét); `mark-sync` trong `site/rule-check.js` | Báo; check:rules mục 12 |
 | Chữ có dấu rộng đúng bằng chữ gốc | design-rules; `spacing` trong `site/rule-check.js` | Báo; check:rules mục 12 |
-| Thiếu ký tự nào thì kể tên sau khi Việt hóa (& @ không tự dựng được) | checking-coverage; `coverage` | Báo |
+| Thiếu ký tự nào thì kể tên sau khi Việt hóa (kèm lý do khi & @ không dựng được) | checking-coverage; `coverage` | Báo |
 | Đ lấy đúng nét Ð của nhà thiết kế nếu font có; gạch đ cùng chiều với thân, không dài quá mép trái chữ | mark-standards; `deriveBarredD` (một công thức cho mọi đường Việt hóa) | Tự sửa; check:rules mục 12 |
 | Việt hóa từ Bộ sưu tập chạy đủ như nút Tạo dấu: ký hiệu thiếu, sửa theo bảng quy tắc, đối chiếu, tự lưu bản XFVN (không đè bản cùng tên) | xuong-font-workflow Luồng chính; `site/app.js`, `site/font-collection.js` | Tự sửa / Báo |
 | Mọi dấu ghép vào chữ cùng chiều vẽ với thân; đảo chiều phải giữ đường cong. Ngược chiều thì family làm đậm dấu như thân, dính vào chữ (Ă Bold) | `sameDirection`, `reversePath` trong `site/vietnamese.js` | Tự sửa; check:rules mục 12 |

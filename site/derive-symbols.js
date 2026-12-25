@@ -1,8 +1,9 @@
 // Dựng dấu câu và ký hiệu còn thiếu từ chính nét chữ đã có (độ dày thân, chấm chữ i, chiều cao chữ hoa
 // và chữ thường). Chỉ điền ô còn trống, luôn đánh dấu "suy luận" để duyệt; không thay chữ lấy từ ảnh.
-// $ dựng từ S, % từ vòng tròn dày theo nét thân, { } từ ngoặc, * từ nét thon. Ký tự hình phức tạp (? @ &) không tự vẽ: cần ảnh mẫu.
+// $ dựng từ S, % từ vòng tròn dày theo nét thân, { } từ ngoặc, * từ nét thon. & @ dựng ở complex-symbols.js (có tự kiểm; không đạt thì bỏ qua và nêu lý do ở result.skipped). ? không tự vẽ: cần ảnh mẫu.
 import svgpath from 'svgpath';
 import { glyphBounds } from './glyph-review.js';
+import { deriveComplexSymbols } from './complex-symbols.js';
 import { polygon, strokeAlong, outerDirection, measureStem, deriveMarkSamples, strokeContrast, reversePath } from './vietnamese.js';
 
 const rect = (x0, y0, x1, y1) => polygon([[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
@@ -166,5 +167,8 @@ export function deriveSymbols(glyphs) {
       result.push({ char, d, advance, source: 'Dựng từ nét chữ', origin: 'inferred', approved: false, locked: false });
     } catch { /* Bỏ qua ký tự không dựng được. */ }
   }
+  const wanted = ['&', '@'].filter(char => !glyphs.get(char)?.d || glyphs.get(char).source === 'Dựng từ nét chữ'), complex = wanted.length ? deriveComplexSymbols(glyphs, wanted) : { glyphs: [], skipped: [] };
+  for (const { char, d, advance } of complex.glyphs) result.push({ char, d: outerDirection(d) === m.direction ? d : reverse(d), advance, source: 'Dựng từ nét chữ', origin: 'inferred', approved: false, locked: false });
+  result.skipped = complex.skipped;
   return result;
 }

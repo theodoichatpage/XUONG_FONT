@@ -87,7 +87,7 @@ Xem từng kiểu, không suy từ Regular: 144 chữ Việt hoa thường, số
 
 - Chưa có hinting cho cỡ nhỏ trên màn hình thường (chỉ bật khử răng cưa).
 - Font nhập để Việt hóa vẫn mất tính năng OpenType gốc (liga, ss01) vì Xưởng dựng lại file.
-- Chưa thử tự động trong Word, Adobe; cần cài và xem tay trước khi bán.
+- Chưa thử tự động trong Word, Adobe; cần cài và xem tay trước khi bán. Trước khi thử bản mới phải gỡ bản cũ cùng tên và mở lại Word, nếu không Word vẫn hiện bản cũ (gặp khi thử Sử Việt Kiêu Hùng 2.120).
 
 ## Nguồn
 
